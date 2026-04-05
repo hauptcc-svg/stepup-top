@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
 import { ReceiveWebhookBody, ReceiveWebhookResponse } from "@workspace/api-zod";
-import { placeOrder, resolveContractId, normalizeSymbol, getOpenPosition } from "../lib/projectx";
+import { placeOrder, resolveContractId, normalizeSymbol, getOpenPosition, type PositionCheckResult } from "../lib/projectx";
 import { notifyOrderFilled, notifyOrderRejected, notifyBotDisabled, notifyPositionFlip } from "../lib/telegram";
 import { desc } from "drizzle-orm";
 
@@ -84,30 +84,39 @@ router.post("/webhook", async (req, res): Promise<void> => {
   // TopstepX uses net-position accounting: SELL 1 against LONG 1 = FLAT, not SHORT.
   // If the incoming order opposes an existing position, we must increase the order
   // size to first close the existing position, then open the new one.
-  const openPos = await getOpenPosition(resolvedContractId);
+  const posResult: PositionCheckResult = await getOpenPosition(resolvedContractId);
   let effectiveSize = size;
   let isFlip = false;
 
-  if (openPos && openPos.netSize !== 0) {
-    const posIsLong = openPos.netSize > 0;
+  if (posResult.status === "error") {
+    // Position check failed (transport/auth error) — we cannot safely detect a flip.
+    // Log a clear warning and proceed with original size (fail-open: always better to execute
+    // than to silently skip a trade, but log it prominently so the user can see it).
+    await db.insert(activityLogsTable).values({
+      eventType: "order_placed",
+      message: `⚠️ Position check failed — flip detection skipped. Order ${side.toUpperCase()} ${size} ${contract} placed without adjustment.`,
+      details: JSON.stringify({ reason: posResult.reason }),
+    });
+  } else if (posResult.status === "open" && posResult.netSize !== 0) {
+    const posIsLong = posResult.netSize > 0;
     const orderIsSell = orderSide === 1;
     // Opposing: selling against a long, or buying against a short
     if ((orderIsSell && posIsLong) || (!orderIsSell && !posIsLong)) {
-      effectiveSize = Math.abs(openPos.netSize) + size;
+      effectiveSize = Math.abs(posResult.netSize) + size;
       isFlip = true;
       const wasDir = posIsLong ? "LONG" : "SHORT";
       const newDir = side === "buy" ? "LONG" : "SHORT";
       await db.insert(activityLogsTable).values({
         eventType: "order_placed",
-        message: `Position flip: adjusted ${side.toUpperCase()} size ${size} → ${effectiveSize} ${contract} (was ${wasDir} ${Math.abs(openPos.netSize)}, opening ${newDir} ${size})`,
-        details: JSON.stringify({ existingNetSize: openPos.netSize, originalSize: size, effectiveSize }),
+        message: `Position flip: adjusted ${side.toUpperCase()} size ${size} → ${effectiveSize} ${contract} (was ${wasDir} ${Math.abs(posResult.netSize)}, opening ${newDir} ${size})`,
+        details: JSON.stringify({ existingNetSize: posResult.netSize, originalSize: size, effectiveSize }),
       });
       void notifyPositionFlip({
         contract,
         side,
         effectiveSize,
         originalSize: size,
-        existingNetSize: openPos.netSize,
+        existingNetSize: posResult.netSize,
       });
     }
   }

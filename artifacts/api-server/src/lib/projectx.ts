@@ -327,14 +327,22 @@ export interface OpenPosition {
   netSize: number; // positive = long, negative = short
 }
 
+export type PositionCheckResult =
+  | { status: "open"; contractId: string; netSize: number }
+  | { status: "flat" }
+  | { status: "error"; reason: string };
+
 /**
  * Returns the current open position for a given contractId.
- * netSize > 0 = long, netSize < 0 = short, null = flat / no position.
- * Treats success:false with null positions as flat (market closed / no positions).
+ * - status "open": netSize > 0 = long, netSize < 0 = short
+ * - status "flat": confirmed no open position (success:false + null positions is benign)
+ * - status "error": transport/HTTP/auth failure — position unknown, caller should proceed cautiously
  */
-export async function getOpenPosition(contractId: string): Promise<OpenPosition | null> {
+export async function getOpenPosition(contractId: string): Promise<PositionCheckResult> {
   const token = await getToken();
-  if (!token) return null;
+  if (!token) {
+    return { status: "error", reason: "Authentication failed — position unknown" };
+  }
 
   try {
     const response = await fetch(POSITION_SEARCH_URL, {
@@ -347,8 +355,9 @@ export async function getOpenPosition(contractId: string): Promise<OpenPosition 
     });
 
     if (!response.ok) {
-      logger.warn({ status: response.status, contractId }, "Position search HTTP error — assuming flat");
-      return null;
+      const reason = `HTTP ${response.status} from position search`;
+      logger.error({ status: response.status, contractId }, `Position check failed: ${reason}`);
+      return { status: "error", reason };
     }
 
     const data = (await response.json()) as {
@@ -357,22 +366,23 @@ export async function getOpenPosition(contractId: string): Promise<OpenPosition 
       errorCode?: number;
     };
 
-    // success:false with null positions = no open positions (not a real error)
+    // success:false with null positions = confirmed no open positions (e.g. market closed, or just flat)
     if (!data.positions || data.positions.length === 0) {
-      return null;
+      return { status: "flat" };
     }
 
     const pos = data.positions.find(
       (p) => p.contractId.toUpperCase() === contractId.toUpperCase()
     );
 
-    if (!pos || pos.netSize === 0) return null;
+    if (!pos || pos.netSize === 0) return { status: "flat" };
 
     logger.info({ contractId, netSize: pos.netSize }, "Open position found");
-    return { contractId: pos.contractId, netSize: pos.netSize };
+    return { status: "open", contractId: pos.contractId, netSize: pos.netSize };
   } catch (err) {
-    logger.warn({ err, contractId }, "Position search error — assuming flat");
-    return null;
+    const reason = String(err);
+    logger.error({ err, contractId }, "Position check network error — position unknown");
+    return { status: "error", reason };
   }
 }
 
