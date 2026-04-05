@@ -5,6 +5,7 @@ const PROJECTX_API_BASE = process.env.PROJECTX_API_BASE ?? "https://api.topstepx
 const AUTH_URL = `${PROJECTX_API_BASE}/api/Auth/loginKey`;
 const ORDER_URL = `${PROJECTX_API_BASE}/api/Order/place`;
 const ACCOUNT_SEARCH_URL = `${PROJECTX_API_BASE}/api/Account/search`;
+const CONTRACT_SEARCH_URL = `${PROJECTX_API_BASE}/api/Contract/search`;
 
 const USERNAME = process.env.PROJECTX_USERNAME?.trim();
 const API_KEY = process.env.PROJECTX_API_KEY?.trim();
@@ -116,6 +117,68 @@ export async function searchAccounts(): Promise<AccountInfo[]> {
   } catch (err) {
     logger.error({ err }, "Account search request error");
     return [];
+  }
+}
+
+// Cache resolved contract IDs — contracts only change quarterly
+const contractCache = new Map<string, string>();
+
+/**
+ * Resolves a human-friendly ticker (e.g. "ES", "NQ", "ES1!") to the
+ * active ProjectX contract ID (e.g. "CON.F.US.EP.M26").
+ * Uses the Contract/search API and matches by contract name prefix.
+ */
+export async function resolveContractId(rawSymbol: string): Promise<string | null> {
+  // Clean common TradingView suffixes: ES1! → ES, NQ1! → NQ, ESM25 → ES
+  const symbol = rawSymbol.replace(/[0-9!]+$/, "").toUpperCase().trim();
+
+  if (contractCache.has(symbol)) {
+    return contractCache.get(symbol)!;
+  }
+
+  const token = await getToken();
+  if (!token) return null;
+
+  try {
+    const response = await fetch(CONTRACT_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ searchText: symbol, live: false }),
+    });
+
+    if (!response.ok) {
+      logger.error({ status: response.status, symbol }, "Contract search HTTP error");
+      return null;
+    }
+
+    const data = (await response.json()) as {
+      contracts?: Array<{ id: string; name: string; activeContract: boolean }>;
+      success: boolean;
+    };
+
+    if (!data.success || !data.contracts) return null;
+
+    // Find the active contract whose name starts exactly with the symbol
+    // (e.g. "NQ" matches "NQM6" but not "MNQ M6")
+    const active = data.contracts
+      .filter(c => c.activeContract && c.name.toUpperCase().startsWith(symbol))
+      // Prefer the shortest name (front month, fewest extra chars)
+      .sort((a, b) => a.name.length - b.name.length)[0];
+
+    if (active) {
+      logger.info({ symbol, contractId: active.id, contractName: active.name }, "Resolved contract ID");
+      contractCache.set(symbol, active.id);
+      return active.id;
+    }
+
+    logger.error({ symbol, available: data.contracts.map(c => c.name) }, "No active contract found for symbol");
+    return null;
+  } catch (err) {
+    logger.error({ err, symbol }, "Contract resolution error");
+    return null;
   }
 }
 

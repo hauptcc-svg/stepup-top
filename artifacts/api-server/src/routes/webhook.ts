@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
 import { ReceiveWebhookBody, ReceiveWebhookResponse } from "@workspace/api-zod";
-import { placeOrder } from "../lib/projectx";
+import { placeOrder, resolveContractId } from "../lib/projectx";
 import { desc } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -58,8 +58,24 @@ router.post("/webhook", async (req, res): Promise<void> => {
   const orderSide: 0 | 1 = side === "buy" ? 0 : 1;
   const orderTypeCode: 1 | 2 = orderType === "limit" ? 1 : 2;
 
+  // Resolve human-readable symbol (e.g. "ES", "NQ", "ES1!") to the
+  // TopstepX contract ID (e.g. "CON.F.US.EP.M26")
+  const resolvedContractId = await resolveContractId(contract);
+  if (!resolvedContractId) {
+    await db.insert(activityLogsTable).values({
+      eventType: "order_failed",
+      message: `Could not resolve contract ID for symbol: ${contract}`,
+      details: `Check that "${contract}" is a valid, actively-traded futures symbol on TopstepX`,
+    });
+    res.status(400).json({
+      success: false,
+      message: `Unknown contract: "${contract}". Could not resolve to an active TopstepX contract.`,
+    });
+    return;
+  }
+
   const result = await placeOrder({
-    contractId: contract.toUpperCase(),
+    contractId: resolvedContractId,
     side: orderSide,
     size,
     orderType: orderTypeCode,
