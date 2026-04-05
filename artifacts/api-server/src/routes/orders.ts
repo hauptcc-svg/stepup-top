@@ -18,7 +18,9 @@ router.get("/orders", async (_req, res): Promise<void> => {
     .from(ordersTable)
     .orderBy(desc(ordersTable.createdAt))
     .limit(200);
-  res.json(ListOrdersResponse.parse(orders));
+  // Zod schema expects orderId as string | undefined, not null — normalize here
+  const normalized = orders.map((o) => ({ ...o, orderId: o.orderId ?? undefined }));
+  res.json(ListOrdersResponse.parse(normalized));
 });
 
 router.get("/orders/stats", async (_req, res): Promise<void> => {

@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
 import { ReceiveWebhookBody, ReceiveWebhookResponse } from "@workspace/api-zod";
-import { placeOrder, resolveContractId } from "../lib/projectx";
+import { placeOrder, resolveContractId, normalizeSymbol } from "../lib/projectx";
 import { desc } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -23,12 +23,16 @@ router.post("/webhook", async (req, res): Promise<void> => {
     return;
   }
 
-  const { contract, side, size, order_type: orderType, price } = parsed.data;
+  const { contract: rawContract, side, size, order_type: orderType, price } = parsed.data;
+
+  // Normalize immediately: NAS100 → MNQ, ES1! → ES, etc.
+  const contract = normalizeSymbol(rawContract);
+  const aliased = contract !== rawContract.toUpperCase().trim();
 
   await db.insert(activityLogsTable).values({
     eventType: "webhook_received",
-    message: `Webhook received: ${side.toUpperCase()} ${size} ${contract}`,
-    details: JSON.stringify(parsed.data),
+    message: `Webhook received: ${side.toUpperCase()} ${size} ${contract}${aliased ? ` (via ${rawContract})` : ""}`,
+    details: JSON.stringify({ ...parsed.data, resolvedContract: contract }),
   });
 
   const cfg = await getConfig();
@@ -44,7 +48,7 @@ router.post("/webhook", async (req, res): Promise<void> => {
 
   if (cfg) {
     const allowed = cfg.allowedContracts.split(",").map((c) => c.trim().toUpperCase());
-    if (!allowed.includes(contract.toUpperCase())) {
+    if (!allowed.includes(contract)) {
       await db.insert(activityLogsTable).values({
         eventType: "order_failed",
         message: `Contract ${contract} not in allowed list`,

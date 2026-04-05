@@ -124,13 +124,65 @@ export async function searchAccounts(): Promise<AccountInfo[]> {
 const contractCache = new Map<string, string>();
 
 /**
- * Resolves a human-friendly ticker (e.g. "ES", "NQ", "ES1!") to the
- * active ProjectX contract ID (e.g. "CON.F.US.EP.M26").
+ * Maps common TradingView/broker tickers to their TopstepX futures equivalent.
+ * Useful when alerting on a real-time CFD/index and executing on a futures contract.
+ * e.g. Alert on NAS100 (real-time) → execute on MNQ (Micro E-Mini NASDAQ).
+ */
+const SYMBOL_ALIASES: Record<string, string> = {
+  // NASDAQ aliases → Micro E-Mini NASDAQ
+  NAS100: "MNQ",
+  US100: "MNQ",
+  NDX: "MNQ",
+  NASDAQ: "MNQ",
+  NASDAQ100: "MNQ",
+  // S&P 500 aliases → Micro E-Mini S&P
+  SPX: "MES",
+  US500: "MES",
+  SPY: "MES",
+  // Dow Jones aliases → Micro E-Mini Dow
+  DJI: "MYM",
+  US30: "MYM",
+  DJIA: "MYM",
+  // Russell 2000 aliases → Micro E-Mini Russell
+  RUT: "M2K",
+  US2000: "M2K",
+};
+
+/**
+ * Normalizes a raw symbol to its canonical futures ticker after alias mapping.
+ * e.g. "NAS100" → "MNQ", "ES1!" → "ES", "NQM26" → "NQ"
+ * Call this before any allowed-contracts check so aliases pass through correctly.
+ */
+export function normalizeSymbol(rawSymbol: string): string {
+  const upper = rawSymbol.toUpperCase().trim();
+
+  // 1. Try exact match in alias map first (e.g. NAS100, US100, SPX)
+  if (SYMBOL_ALIASES[upper]) return SYMBOL_ALIASES[upper];
+
+  // 2. Strip TradingView/broker suffixes:
+  //    - "1!" continuous contract suffix → ES1! → ES
+  //    - Futures month+year codes (H/M/U/Z + 2 digits) → NQM26 → NQ
+  const stripped = upper.replace(/([1-9]!|[FGHJKMNQUVXZ]\d{2})$/, "").trim();
+
+  // 3. Try alias map on stripped symbol
+  if (SYMBOL_ALIASES[stripped]) return SYMBOL_ALIASES[stripped];
+
+  // 4. Return stripped symbol (falls through to contract search)
+  return stripped || upper;
+}
+
+/**
+ * Resolves a human-friendly ticker (e.g. "ES", "NQ", "ES1!", "NAS100") to the
+ * active ProjectX contract ID (e.g. "CON.F.US.MNQ.M26").
  * Uses the Contract/search API and matches by contract name prefix.
  */
 export async function resolveContractId(rawSymbol: string): Promise<string | null> {
-  // Clean common TradingView suffixes: ES1! → ES, NQ1! → NQ, ESM25 → ES
-  const symbol = rawSymbol.replace(/[0-9!]+$/, "").toUpperCase().trim();
+  // Normalize: strip suffixes + apply alias (e.g. NAS100 → MNQ)
+  const symbol = normalizeSymbol(rawSymbol);
+
+  if (symbol !== rawSymbol.toUpperCase().trim()) {
+    logger.info({ original: rawSymbol, normalized: symbol }, "Symbol normalized/aliased");
+  }
 
   if (contractCache.has(symbol)) {
     return contractCache.get(symbol)!;
