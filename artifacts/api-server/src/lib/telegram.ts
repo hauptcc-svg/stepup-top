@@ -1,0 +1,107 @@
+import { logger } from "./logger";
+
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim();
+const BASE_URL = () => `https://api.telegram.org/bot${BOT_TOKEN}`;
+
+export function isTelegramConfigured(): boolean {
+  return !!BOT_TOKEN && !!process.env.TELEGRAM_CHAT_ID?.trim();
+}
+
+export function getChatId(): string | null {
+  return process.env.TELEGRAM_CHAT_ID?.trim() || null;
+}
+
+export async function sendMessage(chatId: string, text: string, parseMode: "HTML" | "Markdown" = "HTML"): Promise<boolean> {
+  if (!BOT_TOKEN) return false;
+  try {
+    const res = await fetch(`${BASE_URL()}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: parseMode }),
+    });
+    const data = (await res.json()) as { ok: boolean; description?: string };
+    if (!data.ok) {
+      logger.error({ description: data.description }, "Telegram sendMessage failed");
+    }
+    return data.ok;
+  } catch (err) {
+    logger.error({ err }, "Telegram sendMessage error");
+    return false;
+  }
+}
+
+export async function notifyOrderFilled(opts: {
+  contract: string;
+  side: string;
+  size: number;
+  orderId?: string | null;
+  via?: string;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  const emoji = opts.side === "buy" ? "🟢" : "🔴";
+  const via = opts.via ? ` <i>(via ${opts.via})</i>` : "";
+  const msg =
+    `${emoji} <b>ORDER FILLED</b>${via}\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Side: <b>${opts.side.toUpperCase()}</b>\n` +
+    `Size: <b>${opts.size}</b>\n` +
+    (opts.orderId ? `Order ID: <code>${opts.orderId}</code>` : "");
+  await sendMessage(chatId, msg);
+}
+
+export async function notifyOrderRejected(opts: {
+  contract: string;
+  side: string;
+  size: number;
+  reason?: string | null;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  const msg =
+    `⚠️ <b>ORDER REJECTED</b>\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Side: <b>${opts.side.toUpperCase()}</b>\n` +
+    `Size: <b>${opts.size}</b>\n` +
+    (opts.reason ? `Reason: ${opts.reason}` : "No reason provided");
+  await sendMessage(chatId, msg);
+}
+
+export async function notifyBotDisabled(contract: string, side: string): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(chatId, `🚫 <b>Alert received but bot is DISABLED</b>\n${side.toUpperCase()} ${contract} — skipped`);
+}
+
+export async function setWebhook(webhookUrl: string): Promise<boolean> {
+  if (!BOT_TOKEN) return false;
+  try {
+    const res = await fetch(`${BASE_URL()}/setWebhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: webhookUrl }),
+    });
+    const data = (await res.json()) as { ok: boolean; description?: string };
+    logger.info({ ok: data.ok, description: data.description }, "Telegram webhook set");
+    return data.ok;
+  } catch (err) {
+    logger.error({ err }, "Failed to set Telegram webhook");
+    return false;
+  }
+}
+
+export async function deleteWebhook(): Promise<void> {
+  if (!BOT_TOKEN) return;
+  await fetch(`${BASE_URL()}/deleteWebhook`, { method: "POST" }).catch(() => null);
+}
+
+export async function getBotInfo(): Promise<{ username: string; id: number } | null> {
+  if (!BOT_TOKEN) return null;
+  try {
+    const res = await fetch(`${BASE_URL()}/getMe`);
+    const data = (await res.json()) as { ok: boolean; result?: { username: string; id: number } };
+    return data.ok ? (data.result ?? null) : null;
+  } catch {
+    return null;
+  }
+}

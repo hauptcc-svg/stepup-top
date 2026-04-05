@@ -318,3 +318,46 @@ export function getUsername(): string | undefined {
 export function isAuthConfigured(): boolean {
   return !!(USERNAME && API_KEY);
 }
+
+const FLATTEN_URL = `${PROJECTX_API_BASE}/api/Position/closeAll`;
+
+export async function flattenAll(): Promise<{ success: boolean; errorMessage?: string }> {
+  const token = await getToken();
+  if (!token) return { success: false, errorMessage: "Authentication failed" };
+
+  try {
+    const response = await fetch(FLATTEN_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId: ACCOUNT_ID }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      logger.error({ status: response.status, body: text }, "Flatten HTTP error");
+      return { success: false, errorMessage: `HTTP ${response.status}: ${text}` };
+    }
+
+    // closeAll returns empty body on success or a JSON object
+    const text = await response.text();
+    if (!text) {
+      logger.info({ accountId: ACCOUNT_ID }, "All positions flattened");
+      return { success: true };
+    }
+
+    const data = JSON.parse(text) as { success?: boolean; errorMessage?: string };
+    if (data.success === false) {
+      logger.error({ errorMessage: data.errorMessage }, "Flatten failed");
+      return { success: false, errorMessage: data.errorMessage ?? "Flatten failed" };
+    }
+
+    logger.info({ accountId: ACCOUNT_ID }, "All positions flattened");
+    return { success: true };
+  } catch (err) {
+    logger.error({ err }, "Flatten error");
+    return { success: false, errorMessage: String(err) };
+  }
+}

@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
 import { ReceiveWebhookBody, ReceiveWebhookResponse } from "@workspace/api-zod";
 import { placeOrder, resolveContractId, normalizeSymbol } from "../lib/projectx";
+import { notifyOrderFilled, notifyOrderRejected, notifyBotDisabled } from "../lib/telegram";
 import { desc } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -42,6 +43,7 @@ router.post("/webhook", async (req, res): Promise<void> => {
       message: "Bot is disabled — order skipped",
       details: JSON.stringify(parsed.data),
     });
+    void notifyBotDisabled(contract, side);
     res.status(200).json({ success: false, message: "Bot is currently disabled" });
     return;
   }
@@ -107,6 +109,14 @@ router.post("/webhook", async (req, res): Promise<void> => {
       details: JSON.stringify({ orderId: result.orderId, contract, side, size }),
     });
 
+    void notifyOrderFilled({
+      contract,
+      side,
+      size,
+      orderId: result.orderId,
+      via: aliased ? rawContract : undefined,
+    });
+
     res.json(
       ReceiveWebhookResponse.parse({
         success: true,
@@ -136,6 +146,8 @@ router.post("/webhook", async (req, res): Promise<void> => {
       message: `Order failed: ${side.toUpperCase()} ${size} ${contract}`,
       details: result.errorMessage ?? undefined,
     });
+
+    void notifyOrderRejected({ contract, side, size, reason: result.errorMessage });
 
     res.status(400).json({
       success: false,
