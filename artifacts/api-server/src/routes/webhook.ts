@@ -1,0 +1,127 @@
+import { Router, type IRouter } from "express";
+import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
+import { ReceiveWebhookBody, ReceiveWebhookResponse } from "@workspace/api-zod";
+import { placeOrder } from "../lib/projectx";
+import { desc } from "drizzle-orm";
+
+const router: IRouter = Router();
+
+async function getConfig() {
+  const [cfg] = await db.select().from(botConfigTable).limit(1);
+  return cfg;
+}
+
+router.post("/webhook", async (req, res): Promise<void> => {
+  const parsed = ReceiveWebhookBody.safeParse(req.body);
+  if (!parsed.success) {
+    await db.insert(activityLogsTable).values({
+      eventType: "webhook_received",
+      message: "Invalid webhook payload",
+      details: parsed.error.message,
+    });
+    res.status(400).json({ error: "Invalid request", details: parsed.error.message });
+    return;
+  }
+
+  const { contract, side, size, order_type: orderType, price } = parsed.data;
+
+  await db.insert(activityLogsTable).values({
+    eventType: "webhook_received",
+    message: `Webhook received: ${side.toUpperCase()} ${size} ${contract}`,
+    details: JSON.stringify(parsed.data),
+  });
+
+  const cfg = await getConfig();
+  if (cfg && !cfg.enabled) {
+    await db.insert(activityLogsTable).values({
+      eventType: "order_failed",
+      message: "Bot is disabled — order skipped",
+      details: JSON.stringify(parsed.data),
+    });
+    res.status(200).json({ success: false, message: "Bot is currently disabled" });
+    return;
+  }
+
+  if (cfg) {
+    const allowed = cfg.allowedContracts.split(",").map((c) => c.trim().toUpperCase());
+    if (!allowed.includes(contract.toUpperCase())) {
+      await db.insert(activityLogsTable).values({
+        eventType: "order_failed",
+        message: `Contract ${contract} not in allowed list`,
+        details: cfg.allowedContracts,
+      });
+      res.status(400).json({ error: `Contract ${contract} is not allowed`, details: `Allowed: ${cfg.allowedContracts}` });
+      return;
+    }
+  }
+
+  const orderSide: 0 | 1 = side === "buy" ? 0 : 1;
+  const orderTypeCode: 1 | 2 = orderType === "limit" ? 1 : 2;
+
+  const result = await placeOrder({
+    contractId: contract.toUpperCase(),
+    side: orderSide,
+    size,
+    orderType: orderTypeCode,
+    limitPrice: price ?? null,
+  });
+
+  if (result.success) {
+    const [order] = await db
+      .insert(ordersTable)
+      .values({
+        orderId: result.orderId ?? null,
+        contract: contract.toUpperCase(),
+        side,
+        size,
+        orderType: orderType ?? "market",
+        price: price ?? null,
+        status: "filled",
+        source: "webhook",
+      })
+      .returning();
+
+    await db.insert(activityLogsTable).values({
+      eventType: "order_placed",
+      message: `Order filled: ${side.toUpperCase()} ${size} ${contract} (ID: ${result.orderId})`,
+      details: JSON.stringify({ orderId: result.orderId, contract, side, size }),
+    });
+
+    res.json(
+      ReceiveWebhookResponse.parse({
+        success: true,
+        orderId: result.orderId ?? undefined,
+        contract: order.contract,
+        side: order.side,
+        size: order.size,
+        message: `Order placed successfully`,
+        timestamp: order.createdAt.toISOString(),
+      })
+    );
+  } else {
+    await db.insert(ordersTable).values({
+      orderId: null,
+      contract: contract.toUpperCase(),
+      side,
+      size,
+      orderType: orderType ?? "market",
+      price: price ?? null,
+      status: "rejected",
+      errorMessage: result.errorMessage ?? null,
+      source: "webhook",
+    });
+
+    await db.insert(activityLogsTable).values({
+      eventType: "order_failed",
+      message: `Order failed: ${side.toUpperCase()} ${size} ${contract}`,
+      details: result.errorMessage ?? undefined,
+    });
+
+    res.status(400).json({
+      success: false,
+      message: result.errorMessage ?? "Order failed",
+    });
+  }
+});
+
+export default router;

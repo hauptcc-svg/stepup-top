@@ -3,13 +3,22 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: TradingView → ProjectX Autotrader API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: webhook
+    description: TradingView webhook endpoint
+  - name: orders
+    description: Order management
+  - name: account
+    description: Account information
+  - name: config
+    description: Bot configuration
+
 paths:
   /healthz:
     get:
@@ -24,6 +33,157 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /webhook:
+    post:
+      operationId: receiveWebhook
+      tags: [webhook]
+      summary: Receive TradingView webhook alert
+      description: Receives a TradingView alert and places an order on ProjectX
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookPayload"
+      responses:
+        "200":
+          description: Order placed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResult"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /orders:
+    get:
+      operationId: listOrders
+      tags: [orders]
+      summary: List all orders
+      description: Returns the order history stored in the local database
+      responses:
+        "200":
+          description: List of orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Order"
+
+  /orders/stats:
+    get:
+      operationId: getOrderStats
+      tags: [orders]
+      summary: Get order statistics
+      description: Returns aggregated order statistics
+      responses:
+        "200":
+          description: Order statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderStats"
+
+  /orders/test:
+    post:
+      operationId: placeTestOrder
+      tags: [orders]
+      summary: Place a manual test order
+      description: Manually places a test order on ProjectX
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TestOrderRequest"
+      responses:
+        "200":
+          description: Order placed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResult"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /account:
+    get:
+      operationId: getAccount
+      tags: [account]
+      summary: Get account information
+      description: Returns account info and auth status from ProjectX
+      responses:
+        "200":
+          description: Account information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountInfo"
+
+  /config:
+    get:
+      operationId: getConfig
+      tags: [config]
+      summary: Get bot configuration
+      description: Returns the current bot configuration
+      responses:
+        "200":
+          description: Bot configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotConfig"
+    put:
+      operationId: updateConfig
+      tags: [config]
+      summary: Update bot configuration
+      description: Updates the bot configuration settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BotConfigUpdate"
+      responses:
+        "200":
+          description: Updated configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotConfig"
+
+  /logs:
+    get:
+      operationId: getLogs
+      tags: [orders]
+      summary: Get recent activity logs
+      description: Returns the last N webhook and order events
+      responses:
+        "200":
+          description: Activity logs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ActivityLog"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +194,228 @@ components:
       required:
         - status
 
+    WebhookPayload:
+      type: object
+      properties:
+        contract:
+          type: string
+          description: Contract symbol (e.g. ES, NQ, MES)
+        side:
+          type: string
+          enum: [buy, sell]
+        size:
+          type: integer
+          minimum: 1
+        order_type:
+          type: string
+          enum: [market, limit]
+          default: market
+        price:
+          type: number
+          description: Price for limit orders
+      required:
+        - contract
+        - side
+        - size
+
+    OrderResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        orderId:
+          type: string
+        contract:
+          type: string
+        side:
+          type: string
+        size:
+          type: integer
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+      required:
+        - success
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        details:
+          type: string
+      required:
+        - error
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+        orderId:
+          type: string
+        contract:
+          type: string
+        side:
+          type: string
+          enum: [buy, sell]
+        size:
+          type: integer
+        orderType:
+          type: string
+          enum: [market, limit]
+        price:
+          type: number
+          nullable: true
+        status:
+          type: string
+          enum: [filled, rejected, pending, cancelled]
+        errorMessage:
+          type: string
+          nullable: true
+        source:
+          type: string
+          enum: [webhook, manual]
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - contract
+        - side
+        - size
+        - orderType
+        - status
+        - source
+        - createdAt
+
+    OrderStats:
+      type: object
+      properties:
+        totalOrders:
+          type: integer
+        filledOrders:
+          type: integer
+        rejectedOrders:
+          type: integer
+        webhookOrders:
+          type: integer
+        manualOrders:
+          type: integer
+        buyOrders:
+          type: integer
+        sellOrders:
+          type: integer
+        topContract:
+          type: string
+          nullable: true
+        last24hOrders:
+          type: integer
+      required:
+        - totalOrders
+        - filledOrders
+        - rejectedOrders
+        - webhookOrders
+        - manualOrders
+        - buyOrders
+        - sellOrders
+        - last24hOrders
+
+    TestOrderRequest:
+      type: object
+      properties:
+        contract:
+          type: string
+        side:
+          type: string
+          enum: [buy, sell]
+        size:
+          type: integer
+          minimum: 1
+        order_type:
+          type: string
+          enum: [market, limit]
+          default: market
+        price:
+          type: number
+      required:
+        - contract
+        - side
+        - size
+
+    AccountInfo:
+      type: object
+      properties:
+        authenticated:
+          type: boolean
+        username:
+          type: string
+          nullable: true
+        accountId:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+      required:
+        - authenticated
+
+    BotConfig:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        defaultSize:
+          type: integer
+        allowedContracts:
+          type: array
+          items:
+            type: string
+        webhookSecret:
+          type: string
+          nullable: true
+        telegramEnabled:
+          type: boolean
+      required:
+        - enabled
+        - defaultSize
+        - allowedContracts
+        - telegramEnabled
+
+    BotConfigUpdate:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        defaultSize:
+          type: integer
+        allowedContracts:
+          type: array
+          items:
+            type: string
+        telegramEnabled:
+          type: boolean
+
+    ActivityLog:
+      type: object
+      properties:
+        id:
+          type: integer
+        eventType:
+          type: string
+          enum: [webhook_received, order_placed, order_failed, auth_success, auth_failure, config_changed]
+        message:
+          type: string
+        details:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - eventType
+        - message
+        - createdAt

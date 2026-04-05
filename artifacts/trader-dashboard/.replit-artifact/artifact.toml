@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Trader Dashboard"
+version = "1.0.0"
+id = "artifacts/trader-dashboard"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19111
+
+[services.development]
+run = "pnpm --filter @workspace/trader-dashboard run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/trader-dashboard", "run", "build" ]
+publicDir = "artifacts/trader-dashboard/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19111"
+BASE_PATH = "/"
