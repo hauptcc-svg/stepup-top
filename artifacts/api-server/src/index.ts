@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { setWebhook } from "./lib/telegram";
 
 const rawPort = process.env["PORT"];
 
@@ -22,4 +23,21 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+
+  // Auto-register Telegram webhook on startup if token is configured
+  // Uses APP_URL env var if set, otherwise falls back to REPLIT_DOMAINS
+  const appUrl =
+    process.env.APP_URL?.trim() ||
+    (process.env.REPLIT_DOMAINS
+      ? `https://${process.env.REPLIT_DOMAINS.split(",")[0].trim()}`
+      : null);
+
+  if (appUrl && process.env.TELEGRAM_BOT_TOKEN) {
+    setWebhook(`${appUrl}/api/telegram/webhook`)
+      .then((ok) => {
+        if (ok) logger.info({ appUrl }, "Telegram webhook registered");
+        else logger.warn("Telegram webhook registration failed");
+      })
+      .catch((e) => logger.error({ err: e }, "Telegram webhook setup error"));
+  }
 });
