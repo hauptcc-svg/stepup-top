@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
 import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
 import { ReceiveWebhookBody, ReceiveWebhookResponse } from "@workspace/api-zod";
-import { placeOrder, resolveContractId, normalizeSymbol } from "../lib/projectx";
-import { notifyOrderFilled, notifyOrderRejected, notifyBotDisabled } from "../lib/telegram";
+import { placeOrder, resolveContractId, normalizeSymbol, getOpenPosition } from "../lib/projectx";
+import { notifyOrderFilled, notifyOrderRejected, notifyBotDisabled, notifyPositionFlip } from "../lib/telegram";
 import { desc } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -80,10 +80,42 @@ router.post("/webhook", async (req, res): Promise<void> => {
     return;
   }
 
+  // --- Position flip logic ---
+  // TopstepX uses net-position accounting: SELL 1 against LONG 1 = FLAT, not SHORT.
+  // If the incoming order opposes an existing position, we must increase the order
+  // size to first close the existing position, then open the new one.
+  const openPos = await getOpenPosition(resolvedContractId);
+  let effectiveSize = size;
+  let isFlip = false;
+
+  if (openPos && openPos.netSize !== 0) {
+    const posIsLong = openPos.netSize > 0;
+    const orderIsSell = orderSide === 1;
+    // Opposing: selling against a long, or buying against a short
+    if ((orderIsSell && posIsLong) || (!orderIsSell && !posIsLong)) {
+      effectiveSize = Math.abs(openPos.netSize) + size;
+      isFlip = true;
+      const wasDir = posIsLong ? "LONG" : "SHORT";
+      const newDir = side === "buy" ? "LONG" : "SHORT";
+      await db.insert(activityLogsTable).values({
+        eventType: "order_placed",
+        message: `Position flip: adjusted ${side.toUpperCase()} size ${size} → ${effectiveSize} ${contract} (was ${wasDir} ${Math.abs(openPos.netSize)}, opening ${newDir} ${size})`,
+        details: JSON.stringify({ existingNetSize: openPos.netSize, originalSize: size, effectiveSize }),
+      });
+      void notifyPositionFlip({
+        contract,
+        side,
+        effectiveSize,
+        originalSize: size,
+        existingNetSize: openPos.netSize,
+      });
+    }
+  }
+
   const result = await placeOrder({
     contractId: resolvedContractId,
     side: orderSide,
-    size,
+    size: effectiveSize,
     orderType: orderTypeCode,
     limitPrice: price ?? null,
   });
@@ -95,7 +127,7 @@ router.post("/webhook", async (req, res): Promise<void> => {
         orderId: result.orderId ?? null,
         contract: contract.toUpperCase(),
         side,
-        size,
+        size: effectiveSize,
         orderType: orderType ?? "market",
         price: price ?? null,
         status: "filled",
@@ -105,14 +137,14 @@ router.post("/webhook", async (req, res): Promise<void> => {
 
     await db.insert(activityLogsTable).values({
       eventType: "order_placed",
-      message: `Order filled: ${side.toUpperCase()} ${size} ${contract} (ID: ${result.orderId})`,
-      details: JSON.stringify({ orderId: result.orderId, contract, side, size }),
+      message: `Order filled: ${side.toUpperCase()} ${effectiveSize} ${contract}${isFlip ? " (flip)" : ""} (ID: ${result.orderId})`,
+      details: JSON.stringify({ orderId: result.orderId, contract, side, size: effectiveSize, isFlip }),
     });
 
     void notifyOrderFilled({
       contract,
       side,
-      size,
+      size: effectiveSize,
       orderId: result.orderId,
       via: aliased ? rawContract : undefined,
     });
@@ -133,7 +165,7 @@ router.post("/webhook", async (req, res): Promise<void> => {
       orderId: null,
       contract: contract.toUpperCase(),
       side,
-      size,
+      size: effectiveSize,
       orderType: orderType ?? "market",
       price: price ?? null,
       status: "rejected",
@@ -143,11 +175,11 @@ router.post("/webhook", async (req, res): Promise<void> => {
 
     await db.insert(activityLogsTable).values({
       eventType: "order_failed",
-      message: `Order failed: ${side.toUpperCase()} ${size} ${contract}`,
+      message: `Order failed: ${side.toUpperCase()} ${effectiveSize} ${contract}${isFlip ? " (flip)" : ""}`,
       details: result.errorMessage ?? undefined,
     });
 
-    void notifyOrderRejected({ contract, side, size, reason: result.errorMessage });
+    void notifyOrderRejected({ contract, side, size: effectiveSize, reason: result.errorMessage });
 
     res.status(400).json({
       success: false,

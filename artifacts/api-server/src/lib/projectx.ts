@@ -319,7 +319,62 @@ export function isAuthConfigured(): boolean {
   return !!(USERNAME && API_KEY);
 }
 
+const POSITION_SEARCH_URL = `${PROJECTX_API_BASE}/api/Position/searchOpen`;
 const FLATTEN_URL = `${PROJECTX_API_BASE}/api/Position/closeAll`;
+
+export interface OpenPosition {
+  contractId: string;
+  netSize: number; // positive = long, negative = short
+}
+
+/**
+ * Returns the current open position for a given contractId.
+ * netSize > 0 = long, netSize < 0 = short, null = flat / no position.
+ * Treats success:false with null positions as flat (market closed / no positions).
+ */
+export async function getOpenPosition(contractId: string): Promise<OpenPosition | null> {
+  const token = await getToken();
+  if (!token) return null;
+
+  try {
+    const response = await fetch(POSITION_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId: ACCOUNT_ID }),
+    });
+
+    if (!response.ok) {
+      logger.warn({ status: response.status, contractId }, "Position search HTTP error — assuming flat");
+      return null;
+    }
+
+    const data = (await response.json()) as {
+      positions?: Array<{ contractId: string; netSize: number }> | null;
+      success: boolean;
+      errorCode?: number;
+    };
+
+    // success:false with null positions = no open positions (not a real error)
+    if (!data.positions || data.positions.length === 0) {
+      return null;
+    }
+
+    const pos = data.positions.find(
+      (p) => p.contractId.toUpperCase() === contractId.toUpperCase()
+    );
+
+    if (!pos || pos.netSize === 0) return null;
+
+    logger.info({ contractId, netSize: pos.netSize }, "Open position found");
+    return { contractId: pos.contractId, netSize: pos.netSize };
+  } catch (err) {
+    logger.warn({ err, contractId }, "Position search error — assuming flat");
+    return null;
+  }
+}
 
 export async function flattenAll(): Promise<{ success: boolean; errorMessage?: string }> {
   const token = await getToken();

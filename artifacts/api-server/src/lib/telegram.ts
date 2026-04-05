@@ -67,6 +67,26 @@ export async function notifyOrderRejected(opts: {
   await sendMessage(chatId, msg);
 }
 
+export async function notifyPositionFlip(opts: {
+  contract: string;
+  side: string;
+  effectiveSize: number;
+  originalSize: number;
+  existingNetSize: number;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  const wasDir = opts.existingNetSize > 0 ? "LONG" : "SHORT";
+  const wasSize = Math.abs(opts.existingNetSize);
+  const newDir = opts.side === "buy" ? "LONG" : "SHORT";
+  const msg =
+    `🔄 <b>POSITION FLIP</b>\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Was: ${wasDir} ${wasSize} → Now: ${newDir} ${opts.originalSize}\n` +
+    `Sent: <b>${opts.side.toUpperCase()} ${opts.effectiveSize}</b> (${wasSize} to close + ${opts.originalSize} to open)`;
+  await sendMessage(chatId, msg);
+}
+
 export async function notifyBotDisabled(contract: string, side: string): Promise<void> {
   const chatId = getChatId();
   if (!chatId) return;
