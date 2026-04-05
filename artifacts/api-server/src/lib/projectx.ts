@@ -6,7 +6,10 @@ const ORDER_URL = `${PROJECTX_API_BASE}/api/Order/place`;
 
 const USERNAME = process.env.PROJECTX_USERNAME;
 const API_KEY = process.env.PROJECTX_API_KEY;
-const ACCOUNT_ID = parseInt(process.env.PROJECTX_ACCOUNT_ID ?? "0", 10);
+const ACCOUNT_ID_RAW = process.env.PROJECTX_ACCOUNT_ID ?? "";
+// ProjectX account IDs may be in the form "50KTC-V2-415514-13177284" or purely numeric.
+// Extract digits only as a fallback; prefer the raw value for the API call.
+const ACCOUNT_ID = ACCOUNT_ID_RAW;
 
 let cachedToken: string | null = null;
 let lastAuthTime: Date | null = null;
@@ -43,7 +46,7 @@ export async function authenticate(): Promise<boolean> {
       logger.info("ProjectX authentication successful");
       return true;
     } else {
-      logger.error({ errorMessage: data.errorMessage }, "ProjectX auth failed");
+      logger.error({ errorCode: (data as any).errorCode, errorMessage: data.errorMessage }, "ProjectX auth failed — check credentials in secrets");
       return false;
     }
   } catch (err) {
@@ -129,7 +132,7 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
   }
 }
 
-export function getAccountId(): number {
+export function getAccountId(): string {
   return ACCOUNT_ID;
 }
 
