@@ -89,19 +89,19 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
 
         <div>
-          {account && (
-            <div className="p-4 border-t border-border flex items-center gap-3">
-              <div className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <User className="h-4 w-4" />
-              </div>
-              <div className="overflow-hidden">
-                <div className="text-sm font-medium truncate">{account.username || "Trader"}</div>
-                <div className="text-xs text-muted-foreground font-mono truncate">
-                  {account.accountId ? `ACC: ${account.accountId}` : "Not Authenticated"}
-                </div>
+          <div className="p-4 border-t border-border flex items-center gap-3">
+            <div className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 ${account?.authenticated ? "bg-success/10 text-success" : "bg-primary/10 text-primary"}`}>
+              <User className="h-4 w-4" />
+            </div>
+            <div className="overflow-hidden">
+              <div className="text-sm font-medium truncate">{account?.username || "Trader"}</div>
+              <div className="text-xs text-muted-foreground font-mono truncate">
+                {account?.authenticated && account.balance != null
+                  ? `$${account.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : "Not Authenticated"}
               </div>
             </div>
-          )}
+          </div>
           
           <div className="p-4 border-t border-border">
             <div className="bg-card border border-border rounded-lg p-3">

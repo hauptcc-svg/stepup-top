@@ -1,33 +1,27 @@
-import { useGetOrderStats, useListOrders, useGetConfig, getGetOrderStatsQueryKey, getListOrdersQueryKey, getGetConfigQueryKey } from "@workspace/api-client-react";
+import { useGetOrderStats, useListOrders, useGetConfig, useGetAccount, getGetOrderStatsQueryKey, getListOrdersQueryKey, getGetConfigQueryKey, getGetAccountQueryKey } from "@workspace/api-client-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Copy, Activity, ArrowUpRight, ArrowDownRight, Terminal } from "lucide-react";
+import { Copy, Activity, ArrowUpRight, ArrowDownRight, Terminal, Wallet, ShieldCheck, ShieldX } from "lucide-react";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+
 const OrderSide = { buy: "buy", sell: "sell" } as const;
 const OrderStatus = { filled: "filled", rejected: "rejected", pending: "pending", cancelled: "cancelled" } as const;
 
 export default function Dashboard() {
   const { toast } = useToast();
   const { data: stats } = useGetOrderStats({
-    query: {
-      queryKey: getGetOrderStatsQueryKey(),
-      refetchInterval: 10000,
-    }
+    query: { queryKey: getGetOrderStatsQueryKey(), refetchInterval: 10000 }
   });
-
   const { data: orders } = useListOrders({
-    query: {
-      queryKey: getListOrdersQueryKey(),
-      refetchInterval: 10000,
-    }
+    query: { queryKey: getListOrdersQueryKey(), refetchInterval: 10000 }
   });
-
   const { data: config } = useGetConfig({
-    query: {
-      queryKey: getGetConfigQueryKey(),
-    }
+    query: { queryKey: getGetConfigQueryKey() }
+  });
+  const { data: account } = useGetAccount({
+    query: { queryKey: getGetAccountQueryKey(), refetchInterval: 30000 }
   });
 
   const webhookUrl = `${window.location.origin}/api/webhook`;
@@ -42,12 +36,55 @@ export default function Dashboard() {
 
   const recentOrders = orders?.slice(0, 5) || [];
 
+  const formatBalance = (bal: number | null | undefined) => {
+    if (bal == null) return "—";
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(bal);
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight mb-1">Dashboard</h1>
         <p className="text-muted-foreground font-mono text-sm">Live execution metrics and system overview.</p>
       </div>
+
+      {/* Account Status Bar */}
+      <Card className={`bg-card border ${account?.authenticated ? "border-success/30" : "border-destructive/30"}`}>
+        <CardContent className="py-4">
+          <div className="flex flex-wrap items-center gap-6">
+            <div className="flex items-center gap-2">
+              {account?.authenticated ? (
+                <ShieldCheck className="h-5 w-5 text-success" />
+              ) : (
+                <ShieldX className="h-5 w-5 text-destructive" />
+              )}
+              <span className={`font-mono text-sm font-semibold ${account?.authenticated ? "text-success" : "text-destructive"}`}>
+                {account?.authenticated ? "AUTHENTICATED" : "NOT AUTHENTICATED"}
+              </span>
+            </div>
+            {account?.authenticated && (
+              <>
+                <div className="flex items-center gap-2">
+                  <Wallet className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-2xl font-mono font-bold text-foreground">
+                    {formatBalance(account.balance)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">balance</span>
+                </div>
+                <div className="text-xs font-mono text-muted-foreground">
+                  {account.accountName ?? account.accountId}
+                </div>
+                <Badge variant="outline" className={`font-mono text-[10px] uppercase ${account.canTrade ? "border-success/40 text-success" : "border-destructive/40 text-destructive"}`}>
+                  {account.canTrade ? "CAN TRADE" : "TRADING DISABLED"}
+                </Badge>
+              </>
+            )}
+            {!account?.authenticated && account?.error && (
+              <span className="text-xs text-muted-foreground">{account.error}</span>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card className="bg-card">
