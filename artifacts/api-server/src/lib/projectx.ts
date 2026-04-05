@@ -6,8 +6,8 @@ const AUTH_URL = `${PROJECTX_API_BASE}/api/Auth/loginKey`;
 const ORDER_URL = `${PROJECTX_API_BASE}/api/Order/place`;
 const ACCOUNT_SEARCH_URL = `${PROJECTX_API_BASE}/api/Account/search`;
 
-const USERNAME = process.env.PROJECTX_USERNAME;
-const API_KEY = process.env.PROJECTX_API_KEY;
+const USERNAME = process.env.PROJECTX_USERNAME?.trim();
+const API_KEY = process.env.PROJECTX_API_KEY?.trim();
 // Dashboard Account ID (integer) — e.g. 29127 from the ProjectX linked accounts page
 const ACCOUNT_ID_STR = process.env.PROJECTX_ACCOUNT_ID ?? "";
 const ACCOUNT_ID = parseInt(ACCOUNT_ID_STR, 10) || 0;
