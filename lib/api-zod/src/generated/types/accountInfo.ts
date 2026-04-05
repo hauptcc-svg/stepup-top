@@ -10,5 +10,8 @@ export interface AccountInfo {
   authenticated: boolean;
   username?: string | null;
   accountId?: string | null;
+  accountName?: string | null;
+  balance?: number | null;
+  canTrade?: boolean | null;
   error?: string | null;
 }

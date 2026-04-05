@@ -1,15 +1,16 @@
 import { logger } from "./logger";
 
-const PROJECTX_API_BASE = "https://api.thefuturesdesk.projectx.com";
+// TopstepX accounts use api.topstepx.com; other ProjectX firms use api.thefuturesdesk.projectx.com
+const PROJECTX_API_BASE = process.env.PROJECTX_API_BASE ?? "https://api.topstepx.com";
 const AUTH_URL = `${PROJECTX_API_BASE}/api/Auth/loginKey`;
 const ORDER_URL = `${PROJECTX_API_BASE}/api/Order/place`;
+const ACCOUNT_SEARCH_URL = `${PROJECTX_API_BASE}/api/Account/search`;
 
 const USERNAME = process.env.PROJECTX_USERNAME;
 const API_KEY = process.env.PROJECTX_API_KEY;
-const ACCOUNT_ID_RAW = process.env.PROJECTX_ACCOUNT_ID ?? "";
-// ProjectX account IDs may be in the form "50KTC-V2-415514-13177284" or purely numeric.
-// Extract digits only as a fallback; prefer the raw value for the API call.
-const ACCOUNT_ID = ACCOUNT_ID_RAW;
+// Dashboard Account ID (integer) — e.g. 29127 from the ProjectX linked accounts page
+const ACCOUNT_ID_STR = process.env.PROJECTX_ACCOUNT_ID ?? "";
+const ACCOUNT_ID = parseInt(ACCOUNT_ID_STR, 10) || 0;
 
 let cachedToken: string | null = null;
 let lastAuthTime: Date | null = null;
@@ -27,18 +28,27 @@ export async function authenticate(): Promise<boolean> {
   }
 
   try {
+    logger.info({ url: AUTH_URL, userName: USERNAME }, "Attempting ProjectX auth");
     const response = await fetch(AUTH_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userName: USERNAME, apiKey: API_KEY }),
     });
 
+    const rawBody = await response.text();
+
     if (!response.ok) {
-      logger.error({ status: response.status }, "ProjectX auth HTTP error");
+      logger.error({ status: response.status, body: rawBody }, "ProjectX auth HTTP error");
       return false;
     }
 
-    const data = (await response.json()) as { success: boolean; token?: string; errorMessage?: string };
+    let data: { success: boolean; token?: string; errorCode?: number; errorMessage?: string };
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      logger.error({ rawBody }, "Failed to parse ProjectX auth response");
+      return false;
+    }
 
     if (data.success && data.token) {
       cachedToken = data.token;
@@ -46,7 +56,10 @@ export async function authenticate(): Promise<boolean> {
       logger.info("ProjectX authentication successful");
       return true;
     } else {
-      logger.error({ errorCode: (data as any).errorCode, errorMessage: data.errorMessage }, "ProjectX auth failed — check credentials in secrets");
+      logger.error(
+        { errorCode: data.errorCode, errorMessage: data.errorMessage },
+        "ProjectX auth failed — errorCode 3 = invalid API key. Generate a new key at your ProjectX/TopstepX account portal."
+      );
       return false;
     }
   } catch (err) {
@@ -63,9 +76,52 @@ export async function getToken(): Promise<string | null> {
   return ok ? cachedToken : null;
 }
 
+export interface AccountInfo {
+  id: number;
+  name: string;
+  balance: number;
+  canTrade: boolean;
+}
+
+export async function searchAccounts(): Promise<AccountInfo[]> {
+  const token = await getToken();
+  if (!token) return [];
+
+  try {
+    const response = await fetch(ACCOUNT_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ onlyActiveAccounts: true }),
+    });
+
+    if (!response.ok) {
+      logger.error({ status: response.status }, "Account search HTTP error");
+      return [];
+    }
+
+    const data = (await response.json()) as {
+      accounts?: AccountInfo[];
+      success: boolean;
+      errorMessage?: string;
+    };
+
+    if (data.success && data.accounts) {
+      return data.accounts;
+    }
+    logger.error({ errorMessage: data.errorMessage }, "Account search failed");
+    return [];
+  } catch (err) {
+    logger.error({ err }, "Account search request error");
+    return [];
+  }
+}
+
 export interface PlaceOrderOptions {
   contractId: string;
-  side: 0 | 1; // 0 = Buy, 1 = Sell
+  side: 0 | 1; // 0 = Buy (Bid), 1 = Sell (Ask)
   size: number;
   orderType: 1 | 2; // 1 = Limit, 2 = Market
   limitPrice?: number | null;
@@ -132,8 +188,12 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
   }
 }
 
-export function getAccountId(): string {
+export function getAccountId(): number {
   return ACCOUNT_ID;
+}
+
+export function getAccountIdStr(): string {
+  return ACCOUNT_ID_STR;
 }
 
 export function getUsername(): string | undefined {
@@ -141,5 +201,5 @@ export function getUsername(): string | undefined {
 }
 
 export function isAuthConfigured(): boolean {
-  return !!(USERNAME && API_KEY && ACCOUNT_ID);
+  return !!(USERNAME && API_KEY);
 }

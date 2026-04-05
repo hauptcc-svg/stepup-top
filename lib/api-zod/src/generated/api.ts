@@ -112,6 +112,9 @@ export const GetAccountResponse = zod.object({
   authenticated: zod.boolean(),
   username: zod.string().nullish(),
   accountId: zod.string().nullish(),
+  accountName: zod.string().nullish(),
+  balance: zod.number().nullish(),
+  canTrade: zod.boolean().nullish(),
   error: zod.string().nullish(),
 });
 

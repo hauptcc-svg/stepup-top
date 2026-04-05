@@ -356,6 +356,15 @@ components:
         accountId:
           type: string
           nullable: true
+        accountName:
+          type: string
+          nullable: true
+        balance:
+          type: number
+          nullable: true
+        canTrade:
+          type: boolean
+          nullable: true
         error:
           type: string
           nullable: true
