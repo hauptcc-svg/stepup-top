@@ -61,8 +61,8 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="h-16 flex items-center px-6 border-b border-border">
             <div className="flex items-center gap-2 text-primary font-bold text-lg tracking-tight">
               <Server className="h-5 w-5" />
-              <span>PROJECT_X</span>
-              <span className="text-muted-foreground text-xs ml-1 font-mono uppercase tracking-widest font-normal">Term</span>
+              <span>DECLANCAPITAL</span>
+              <span className="text-muted-foreground text-xs ml-1 font-mono uppercase tracking-widest font-normal">FX</span>
             </div>
           </div>
           
