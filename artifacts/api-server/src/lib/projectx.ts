@@ -324,7 +324,7 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
     contractId: opts.contractId,
     type: opts.orderType,
     side: opts.side,
-    size: opts.size,
+    size: Math.round(opts.size), // TopstepX requires Int32 — ensure no float
   };
   if (opts.limitPrice != null) payload.limitPrice = opts.limitPrice;
   if (opts.stopPrice != null) payload.stopPrice = opts.stopPrice;
@@ -520,7 +520,7 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
 
   for (const pos of positions) {
     const closingSide: 0 | 1 = pos.netSize > 0 ? 1 : 0; // long → sell, short → buy
-    const closingSize = Math.abs(pos.netSize);
+    const closingSize = Math.round(Math.abs(pos.netSize)); // ensure Int32
 
     logger.info(
       { contractId: pos.contractId, netSize: pos.netSize, closingSide, closingSize },
