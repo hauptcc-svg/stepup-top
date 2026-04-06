@@ -44,7 +44,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight mb-1">Dashboard</h1>
+        <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">Dashboard</h1>
         <p className="text-muted-foreground font-mono text-sm">Live execution metrics and system overview.</p>
       </div>
 

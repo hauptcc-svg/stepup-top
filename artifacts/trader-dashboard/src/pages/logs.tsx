@@ -48,7 +48,7 @@ export default function Logs() {
   return (
     <div className="space-y-6 h-full flex flex-col">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight mb-1">Activity Logs</h1>
+        <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">Activity Logs</h1>
         <p className="text-muted-foreground font-mono text-sm">Real-time system event stream.</p>
       </div>
 
@@ -72,10 +72,10 @@ export default function Logs() {
                     {getLogIcon(log.eventType)}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-4 mb-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4 mb-1">
                       <span className="font-bold tracking-tight opacity-90">{log.message}</span>
                       <span className="text-xs opacity-50 shrink-0 whitespace-nowrap">
-                        {format(new Date(log.createdAt), "yyyy-MM-dd HH:mm:ss.SSS")}
+                        {format(new Date(log.createdAt), "MM-dd HH:mm:ss")}
                       </span>
                     </div>
                     {log.details && (

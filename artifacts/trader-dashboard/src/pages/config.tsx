@@ -94,7 +94,7 @@ export default function Config() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight mb-1">Configuration</h1>
+        <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">Configuration</h1>
         <p className="text-muted-foreground font-mono text-sm">System parameters and risk controls.</p>
       </div>
 
