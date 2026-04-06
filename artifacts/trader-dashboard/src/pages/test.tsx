@@ -32,7 +32,7 @@ export default function TestOrder() {
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      contract: "ES",
+      contract: "MNQ",
       side: "buy",
       size: 1,
       order_type: "market",
@@ -57,14 +57,16 @@ export default function TestOrder() {
         }
       },
       onError: (error) => {
-        setResult({
-          success: false,
-          msg: error?.error || "Unknown error occurred"
-        });
+        const msg =
+          (error as { message?: string })?.message ||
+          (error as { error?: string })?.error ||
+          String(error) ||
+          "Unknown error occurred";
+        setResult({ success: false, msg });
         toast({
           variant: "destructive",
           title: "Order Failed",
-          description: error?.error || "Failed to place test order",
+          description: msg,
         });
       }
     }
@@ -116,11 +118,14 @@ export default function TestOrder() {
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="ES">ES (S&P 500)</SelectItem>
-                            <SelectItem value="NQ">NQ (Nasdaq)</SelectItem>
-                            <SelectItem value="MES">MES (Micro S&P)</SelectItem>
                             <SelectItem value="MNQ">MNQ (Micro Nasdaq)</SelectItem>
-                            <SelectItem value="YM">YM (Dow)</SelectItem>
+                            <SelectItem value="MES">MES (Micro S&P)</SelectItem>
+                            <SelectItem value="MYM">MYM (Micro Dow)</SelectItem>
+                            <SelectItem value="MGC">MGC (Micro Gold)</SelectItem>
+                            <SelectItem value="MCL">MCL (Micro Crude Oil)</SelectItem>
+                            <SelectItem value="MHG">MHG (Micro Copper)</SelectItem>
+                            <SelectItem value="M2K">M2K (Micro Russell)</SelectItem>
+                            <SelectItem value="NQ">NQ (Nasdaq)</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />

@@ -129,23 +129,40 @@ const contractCache = new Map<string, string>();
  * e.g. Alert on NAS100 (real-time) → execute on MNQ (Micro E-Mini NASDAQ).
  */
 const SYMBOL_ALIASES: Record<string, string> = {
-  // NASDAQ aliases → Micro E-Mini NASDAQ
+  // NASDAQ aliases → Micro E-Mini NASDAQ (MNQM26)
   NAS100: "MNQ",
   US100: "MNQ",
   NDX: "MNQ",
   NASDAQ: "MNQ",
   NASDAQ100: "MNQ",
-  // S&P 500 aliases → Micro E-Mini S&P
+  // S&P 500 aliases → Micro E-Mini S&P (MESM26)
   SPX: "MES",
   US500: "MES",
   SPY: "MES",
-  // Dow Jones aliases → Micro E-Mini Dow
+  ES: "MES",       // standard E-mini S&P → Micro (TopstepX micro accounts)
+  // Dow Jones aliases → Micro E-Mini Dow (MYMM26)
   DJI: "MYM",
   US30: "MYM",
   DJIA: "MYM",
-  // Russell 2000 aliases → Micro E-Mini Russell
+  DOW: "MYM",
+  YM: "MYM",       // standard E-mini Dow → Micro
+  // Russell 2000 aliases → Micro E-Mini Russell (M2KM26)
   RUT: "M2K",
   US2000: "M2K",
+  RTY: "M2K",
+  // Gold aliases → Micro Gold (MGCM26)
+  GC: "MGC",
+  GOLD: "MGC",
+  XAUUSD: "MGC",
+  // Crude Oil aliases → Micro Crude Oil (MCLK26)
+  CL: "MCL",
+  OIL: "MCL",
+  CRUDE: "MCL",
+  USOIL: "MCL",
+  WTI: "MCL",
+  // Copper aliases → Micro Copper (MHGK26)
+  HG: "MHG",
+  COPPER: "MHG",
 };
 
 /**
