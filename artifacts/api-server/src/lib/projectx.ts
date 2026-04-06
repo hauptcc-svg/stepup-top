@@ -441,7 +441,7 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
     }
 
     const data = (await response.json()) as {
-      positions?: Array<{ contractId: string; netSize: number }> | null;
+      positions?: Array<Record<string, unknown>> | null;
       success: boolean;
       errorCode?: number;
     };
@@ -452,13 +452,30 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
     }
 
     const pos = data.positions.find(
-      (p) => p.contractId.toUpperCase() === contractId.toUpperCase()
+      (p) => String(p["contractId"] ?? "").toUpperCase() === contractId.toUpperCase()
     );
 
-    if (!pos || pos.netSize === 0) return { status: "flat" };
+    if (!pos) return { status: "flat" };
 
-    logger.info({ contractId, netSize: pos.netSize }, "Open position found");
-    return { status: "open", contractId: pos.contractId, netSize: pos.netSize };
+    // TopstepX may return the net size under different field names.
+    // Log the raw object on first call so the field name is visible in production logs.
+    logger.info({ rawPosition: pos }, "Raw position object from TopstepX");
+
+    // Try every known field name variant — take the first one that is a finite number
+    const rawSize =
+      pos["netSize"] ??
+      pos["size"] ??
+      pos["netQuantity"] ??
+      pos["qty"] ??
+      pos["quantity"] ??
+      pos["net"];
+
+    const netSize = typeof rawSize === "number" ? rawSize : Number(rawSize);
+
+    if (!Number.isFinite(netSize) || netSize === 0) return { status: "flat" };
+
+    logger.info({ contractId, netSize }, "Open position found");
+    return { status: "open", contractId: String(pos["contractId"]), netSize };
   } catch (err) {
     const reason = String(err);
     logger.error({ err, contractId }, "Position check network error — position unknown");

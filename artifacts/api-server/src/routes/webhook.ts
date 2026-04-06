@@ -121,10 +121,27 @@ router.post("/webhook", async (req, res): Promise<void> => {
     }
   }
 
+  // Guard: effectiveSize must be a valid positive integer.
+  // If position flip produced NaN (e.g. wrong field name in position response),
+  // catch it here and return a clean 400 instead of crashing the DB insert.
+  const safeSize = Math.round(effectiveSize);
+  if (!Number.isFinite(safeSize) || safeSize <= 0) {
+    await db.insert(activityLogsTable).values({
+      eventType: "order_failed",
+      message: `Invalid order size (${effectiveSize}) — position flip calculation produced NaN. Check position field name mapping.`,
+      details: JSON.stringify({ effectiveSize, posResult }),
+    });
+    res.status(400).json({
+      success: false,
+      message: `Invalid order size: ${effectiveSize}. Position data may be malformed.`,
+    });
+    return;
+  }
+
   const result = await placeOrder({
     contractId: resolvedContractId,
     side: orderSide,
-    size: effectiveSize,
+    size: safeSize,
     orderType: orderTypeCode,
     limitPrice: price ?? null,
   });
@@ -136,7 +153,7 @@ router.post("/webhook", async (req, res): Promise<void> => {
         orderId: result.orderId ?? null,
         contract: contract.toUpperCase(),
         side,
-        size: effectiveSize,
+        size: safeSize,
         orderType: orderType ?? "market",
         price: price ?? null,
         status: "filled",
@@ -146,14 +163,14 @@ router.post("/webhook", async (req, res): Promise<void> => {
 
     await db.insert(activityLogsTable).values({
       eventType: "order_placed",
-      message: `Order filled: ${side.toUpperCase()} ${effectiveSize} ${contract}${isFlip ? " (flip)" : ""} (ID: ${result.orderId})`,
-      details: JSON.stringify({ orderId: result.orderId, contract, side, size: effectiveSize, isFlip }),
+      message: `Order filled: ${side.toUpperCase()} ${safeSize} ${contract}${isFlip ? " (flip)" : ""} (ID: ${result.orderId})`,
+      details: JSON.stringify({ orderId: result.orderId, contract, side, size: safeSize, isFlip }),
     });
 
     void notifyOrderFilled({
       contract,
       side,
-      size: effectiveSize,
+      size: safeSize,
       orderId: result.orderId,
       via: aliased ? rawContract : undefined,
     });
@@ -174,7 +191,7 @@ router.post("/webhook", async (req, res): Promise<void> => {
       orderId: null,
       contract: contract.toUpperCase(),
       side,
-      size: effectiveSize,
+      size: safeSize,
       orderType: orderType ?? "market",
       price: price ?? null,
       status: "rejected",
@@ -184,11 +201,11 @@ router.post("/webhook", async (req, res): Promise<void> => {
 
     await db.insert(activityLogsTable).values({
       eventType: "order_failed",
-      message: `Order failed: ${side.toUpperCase()} ${effectiveSize} ${contract}${isFlip ? " (flip)" : ""}`,
+      message: `Order failed: ${side.toUpperCase()} ${safeSize} ${contract}${isFlip ? " (flip)" : ""}`,
       details: result.errorMessage ?? undefined,
     });
 
-    void notifyOrderRejected({ contract, side, size: effectiveSize, reason: result.errorMessage });
+    void notifyOrderRejected({ contract, side, size: safeSize, reason: result.errorMessage });
 
     res.status(400).json({
       success: false,
