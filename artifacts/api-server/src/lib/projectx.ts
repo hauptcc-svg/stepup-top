@@ -457,24 +457,23 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
 
     if (!pos) return { status: "flat" };
 
-    // TopstepX may return the net size under different field names.
-    // Log the raw object on first call so the field name is visible in production logs.
     logger.info({ rawPosition: pos }, "Raw position object from TopstepX");
 
-    // Try every known field name variant — take the first one that is a finite number
-    const rawSize =
-      pos["netSize"] ??
-      pos["size"] ??
-      pos["netQuantity"] ??
-      pos["qty"] ??
-      pos["quantity"] ??
-      pos["net"];
+    // TopstepX encodes position direction in `type` (1=Long, 2=Short) and
+    // absolute quantity in `size`. The `size` field is always positive.
+    // netSize: positive = long, negative = short.
+    const rawSize = typeof pos["size"] === "number" ? pos["size"] : Number(pos["size"] ?? 0);
+    const posType  = typeof pos["type"] === "number" ? pos["type"] : Number(pos["type"] ?? 1);
 
-    const netSize = typeof rawSize === "number" ? rawSize : Number(rawSize);
+    if (!Number.isFinite(rawSize) || rawSize === 0) {
+      logger.warn({ pos }, "Could not resolve position size — treating as flat");
+      return { status: "flat" };
+    }
 
-    if (!Number.isFinite(netSize) || netSize === 0) return { status: "flat" };
+    // type 1 = Long (positive), type 2 = Short (negative)
+    const netSize = posType === 2 ? -rawSize : rawSize;
 
-    logger.info({ contractId, netSize }, "Open position found");
+    logger.info({ contractId, netSize, rawSize, posType }, "Open position found");
     return { status: "open", contractId: String(pos["contractId"]), netSize };
   } catch (err) {
     const reason = String(err);
@@ -515,12 +514,22 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
     }
 
     const data = (await response.json()) as {
-      positions?: Array<{ contractId: string; netSize: number }> | null;
+      positions?: Array<Record<string, unknown>> | null;
       success: boolean;
     };
 
     // success:false + null positions = already flat (no error)
-    positions = data.positions?.filter((p) => p.netSize !== 0) ?? [];
+    // TopstepX returns: size (absolute quantity, always positive), type (1=Long, 2=Short)
+    positions = (data.positions ?? [])
+      .filter((p) => Number(p["size"] ?? 0) !== 0)
+      .map((p) => {
+        const rawSize = Number(p["size"] ?? 0);
+        const posType = Number(p["type"] ?? 1);
+        return {
+          contractId: String(p["contractId"] ?? ""),
+          netSize: posType === 2 ? -rawSize : rawSize,
+        };
+      });
   } catch (err) {
     logger.error({ err }, "Flatten: position search network error");
     return { success: false, errorMessage: `Position search error: ${String(err)}`, closed: 0 };

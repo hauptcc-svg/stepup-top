@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { GetAccountResponse } from "@workspace/api-zod";
-import { authenticate, getToken, getUsername, getAccountId, searchAccounts, isAuthConfigured } from "../lib/projectx";
+import { authenticate, getToken, getUsername, getAccountId, getResolvedAccountId, searchAccounts, isAuthConfigured } from "../lib/projectx";
 import { db, activityLogsTable } from "@workspace/db";
 
 const router: IRouter = Router();
@@ -53,6 +53,47 @@ router.get("/account", async (req, res): Promise<void> => {
       accountName: account?.name ?? null,
     })
   );
+});
+
+// Debug endpoint — returns raw position data directly from the TopstepX API.
+// Use this to identify the correct field name for position size.
+// e.g. GET /api/debug/positions
+router.get("/debug/positions", async (req, res): Promise<void> => {
+  const token = await getToken();
+  if (!token) {
+    res.status(401).json({ error: "Authentication failed" });
+    return;
+  }
+
+  const accountId = await getResolvedAccountId();
+  if (!accountId) {
+    res.status(400).json({ error: "No trading account found" });
+    return;
+  }
+
+  try {
+    const POSITION_SEARCH_URL = `${process.env.PROJECTX_API_BASE ?? "https://api.topstepx.com"}/api/Position/searchOpen`;
+    const response = await fetch(POSITION_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId }),
+    });
+
+    const rawBody = await response.text();
+    let parsed: unknown;
+    try { parsed = JSON.parse(rawBody); } catch { parsed = rawBody; }
+
+    res.json({
+      accountId,
+      httpStatus: response.status,
+      raw: parsed,
+    });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
 });
 
 export default router;
