@@ -247,6 +247,7 @@ export interface OrderResponse {
   success: boolean;
   orderId?: string;
   errorMessage?: string;
+  errorCode?: number | null;
 }
 
 export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse> {
@@ -255,19 +256,15 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
     return { success: false, errorMessage: "Authentication failed" };
   }
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     accountId: ACCOUNT_ID,
     contractId: opts.contractId,
     type: opts.orderType,
     side: opts.side,
     size: opts.size,
-    limitPrice: opts.limitPrice ?? null,
-    stopPrice: opts.stopPrice ?? null,
-    trailPrice: null,
-    customTag: null,
-    stopLossBracket: null,
-    takeProfitBracket: null,
   };
+  if (opts.limitPrice != null) payload.limitPrice = opts.limitPrice;
+  if (opts.stopPrice != null) payload.stopPrice = opts.stopPrice;
 
   try {
     const response = await fetch(ORDER_URL, {
@@ -279,13 +276,20 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
       body: JSON.stringify(payload),
     });
 
+    const rawBody = await response.text();
+
     if (!response.ok) {
-      const text = await response.text();
-      logger.error({ status: response.status, body: text }, "ProjectX order HTTP error");
-      return { success: false, errorMessage: `HTTP ${response.status}: ${text}` };
+      logger.error({ status: response.status, body: rawBody, payload }, "ProjectX order HTTP error");
+      return { success: false, errorMessage: `HTTP ${response.status}: ${rawBody}` };
     }
 
-    const data = (await response.json()) as { success: boolean; orderId?: string; errorMessage?: string };
+    let data: { success: boolean; orderId?: string; errorMessage?: string | null; errorCode?: number | null };
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      logger.error({ rawBody }, "Failed to parse ProjectX order response");
+      return { success: false, errorMessage: `Unparseable response: ${rawBody}` };
+    }
 
     if (data.success) {
       logger.info(
@@ -294,8 +298,16 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
       );
       return { success: true, orderId: data.orderId };
     } else {
-      logger.error({ errorMessage: data.errorMessage }, "Order placement failed");
-      return { success: false, errorMessage: data.errorMessage ?? "Unknown error" };
+      const errMsg = data.errorMessage
+        ? data.errorMessage
+        : data.errorCode != null
+          ? `errorCode ${data.errorCode}`
+          : `Unknown error (raw: ${rawBody})`;
+      logger.error(
+        { errorCode: data.errorCode, errorMessage: data.errorMessage, rawBody, payload },
+        "Order placement failed"
+      );
+      return { success: false, errorMessage: errMsg, errorCode: data.errorCode };
     }
   } catch (err) {
     logger.error({ err }, "Order request error");
