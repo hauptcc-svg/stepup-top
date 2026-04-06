@@ -26,7 +26,10 @@ app.use(
   }),
 );
 app.use(cors());
-app.use(express.json());
+// Accept JSON bodies regardless of Content-Type header.
+// TradingView webhooks sometimes arrive with Content-Type: text/plain
+// instead of application/json, which would leave req.body undefined.
+app.use(express.json({ type: ["application/json", "text/plain", "*/*"] }));
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api", router);

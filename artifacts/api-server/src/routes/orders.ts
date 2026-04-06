@@ -7,7 +7,7 @@ import {
   PlaceTestOrderResponse,
   GetLogsResponse,
 } from "@workspace/api-zod";
-import { placeOrder } from "../lib/projectx";
+import { placeOrder, resolveContractId, normalizeSymbol } from "../lib/projectx";
 import { desc, count, eq, gte, sql } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -66,12 +66,24 @@ router.post("/orders/test", async (req, res): Promise<void> => {
     return;
   }
 
-  const { contract, side, size, order_type: orderType, price } = parsed.data;
+  const { contract: rawContract, side, size, order_type: orderType, price } = parsed.data;
+
+  // Normalize symbol (e.g. NAS100 → MNQ) then resolve to a TopstepX contract ID
+  const contract = normalizeSymbol(rawContract);
+  const resolvedContractId = await resolveContractId(contract);
+  if (!resolvedContractId) {
+    res.status(400).json({
+      success: false,
+      message: `Unknown contract: "${contract}". Could not resolve to an active TopstepX contract.`,
+    });
+    return;
+  }
+
   const orderSide: 0 | 1 = side === "buy" ? 0 : 1;
   const orderTypeCode: 1 | 2 = orderType === "limit" ? 1 : 2;
 
   const result = await placeOrder({
-    contractId: contract.toUpperCase(),
+    contractId: resolvedContractId,
     side: orderSide,
     size,
     orderType: orderTypeCode,
