@@ -110,6 +110,10 @@ export async function searchAccounts(): Promise<AccountInfo[]> {
     };
 
     if (data.success && data.accounts) {
+      logger.info(
+        { count: data.accounts.length, ids: data.accounts.map(a => a.id), names: data.accounts.map(a => a.name) },
+        "Account search returned accounts"
+      );
       return data.accounts;
     }
     logger.error({ errorMessage: data.errorMessage }, "Account search failed");
@@ -118,6 +122,42 @@ export async function searchAccounts(): Promise<AccountInfo[]> {
     logger.error({ err }, "Account search request error");
     return [];
   }
+}
+
+// Cache the resolved trading account ID (refreshed if stale)
+let resolvedAccountId: number | null = null;
+
+/**
+ * Returns the correct trading account ID to use in orders.
+ * Prefers the env-configured ACCOUNT_ID if it matches a real account from the API.
+ * Falls back to the first active account returned by the API.
+ * This ensures errorCode 1 ("invalid account") doesn't occur from a wrong hardcoded ID.
+ */
+export async function getResolvedAccountId(): Promise<number | null> {
+  if (resolvedAccountId !== null) return resolvedAccountId;
+
+  const accounts = await searchAccounts();
+  if (accounts.length === 0) {
+    logger.warn({ configuredId: ACCOUNT_ID }, "No accounts returned — falling back to env ACCOUNT_ID");
+    return ACCOUNT_ID || null;
+  }
+
+  // Prefer the env-configured ID if it matches an actual account
+  const match = accounts.find(a => a.id === ACCOUNT_ID);
+  if (match) {
+    logger.info({ accountId: match.id, accountName: match.name }, "Using env-configured account ID (verified)");
+    resolvedAccountId = match.id;
+  } else {
+    // Fallback: use first account the API returns
+    const first = accounts[0]!;
+    logger.warn(
+      { configuredId: ACCOUNT_ID, usingId: first.id, usingName: first.name },
+      "Env ACCOUNT_ID not found in API accounts — using first returned account"
+    );
+    resolvedAccountId = first.id;
+  }
+
+  return resolvedAccountId;
 }
 
 // Cache resolved contract IDs — contracts only change quarterly
@@ -273,8 +313,14 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
     return { success: false, errorMessage: "Authentication failed" };
   }
 
+  // Use dynamically verified account ID to avoid errorCode 1 (invalid account)
+  const accountId = await getResolvedAccountId();
+  if (!accountId) {
+    return { success: false, errorMessage: "No trading account found — check PROJECTX_ACCOUNT_ID" };
+  }
+
   const payload: Record<string, unknown> = {
-    accountId: ACCOUNT_ID,
+    accountId,
     contractId: opts.contractId,
     type: opts.orderType,
     side: opts.side,
@@ -372,6 +418,11 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
     return { status: "error", reason: "Authentication failed — position unknown" };
   }
 
+  const accountId = await getResolvedAccountId();
+  if (!accountId) {
+    return { status: "error", reason: "No trading account found" };
+  }
+
   try {
     const response = await fetch(POSITION_SEARCH_URL, {
       method: "POST",
@@ -379,7 +430,7 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
         "Authorization": `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ accountId: ACCOUNT_ID }),
+      body: JSON.stringify({ accountId }),
     });
 
     if (!response.ok) {
@@ -424,6 +475,9 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
   const token = await getToken();
   if (!token) return { success: false, errorMessage: "Authentication failed", closed: 0 };
 
+  const accountId = await getResolvedAccountId();
+  if (!accountId) return { success: false, errorMessage: "No trading account found", closed: 0 };
+
   let positions: Array<{ contractId: string; netSize: number }> = [];
 
   try {
@@ -433,7 +487,7 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
         "Authorization": `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ accountId: ACCOUNT_ID }),
+      body: JSON.stringify({ accountId }),
     });
 
     if (!response.ok) {
@@ -493,6 +547,6 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
     return { success: false, errorMessage: errors.join("; "), closed };
   }
 
-  logger.info({ accountId: ACCOUNT_ID, closed }, "All positions flattened");
+  logger.info({ accountId, closed }, "All positions flattened");
   return { success: true, closed };
 }
