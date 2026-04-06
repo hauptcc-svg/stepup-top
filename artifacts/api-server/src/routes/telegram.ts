@@ -159,10 +159,13 @@ async function handleCommand(chatId: number, text: string): Promise<void> {
       await sendMessage(cid, "⏳ Flattening all positions...");
       const result = await flattenAll();
       if (result.success) {
-        await sendMessage(cid, "✅ <b>All positions flattened!</b>");
+        const msg = result.closed === 0
+          ? "✅ <b>Already flat</b> — no open positions found."
+          : `✅ <b>All positions flattened!</b> (${result.closed} contract${result.closed !== 1 ? "s" : ""} closed)`;
+        await sendMessage(cid, msg);
         await db.insert(activityLogsTable).values({
           eventType: "bot_event",
-          message: "All positions flattened via Telegram command",
+          message: `All positions flattened via Telegram command (${result.closed} closed)`,
         });
       } else {
         await sendMessage(cid, `⚠️ Flatten failed: ${result.errorMessage ?? "Unknown error"}`);

@@ -332,7 +332,6 @@ export function isAuthConfigured(): boolean {
 }
 
 const POSITION_SEARCH_URL = `${PROJECTX_API_BASE}/api/Position/searchOpen`;
-const FLATTEN_URL = `${PROJECTX_API_BASE}/api/Position/closeAll`;
 
 export interface OpenPosition {
   contractId: string;
@@ -398,12 +397,20 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
   }
 }
 
-export async function flattenAll(): Promise<{ success: boolean; errorMessage?: string }> {
+/**
+ * Flatten all open positions by fetching each one and placing a closing market order.
+ * Uses the confirmed-working searchOpen + placeOrder endpoints rather than the
+ * non-existent /api/Position/closeAll which returns 404 on TopstepX.
+ */
+export async function flattenAll(): Promise<{ success: boolean; errorMessage?: string; closed: number }> {
+  // 1. Fetch all open positions
   const token = await getToken();
-  if (!token) return { success: false, errorMessage: "Authentication failed" };
+  if (!token) return { success: false, errorMessage: "Authentication failed", closed: 0 };
+
+  let positions: Array<{ contractId: string; netSize: number }> = [];
 
   try {
-    const response = await fetch(FLATTEN_URL, {
+    const response = await fetch(POSITION_SEARCH_URL, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${token}`,
@@ -414,27 +421,61 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
 
     if (!response.ok) {
       const text = await response.text();
-      logger.error({ status: response.status, body: text }, "Flatten HTTP error");
-      return { success: false, errorMessage: `HTTP ${response.status}: ${text}` };
+      logger.error({ status: response.status, body: text }, "Flatten: position search HTTP error");
+      return { success: false, errorMessage: `Position search failed: HTTP ${response.status}`, closed: 0 };
     }
 
-    // closeAll returns empty body on success or a JSON object
-    const text = await response.text();
-    if (!text) {
-      logger.info({ accountId: ACCOUNT_ID }, "All positions flattened");
-      return { success: true };
-    }
+    const data = (await response.json()) as {
+      positions?: Array<{ contractId: string; netSize: number }> | null;
+      success: boolean;
+    };
 
-    const data = JSON.parse(text) as { success?: boolean; errorMessage?: string };
-    if (data.success === false) {
-      logger.error({ errorMessage: data.errorMessage }, "Flatten failed");
-      return { success: false, errorMessage: data.errorMessage ?? "Flatten failed" };
-    }
-
-    logger.info({ accountId: ACCOUNT_ID }, "All positions flattened");
-    return { success: true };
+    // success:false + null positions = already flat (no error)
+    positions = data.positions?.filter((p) => p.netSize !== 0) ?? [];
   } catch (err) {
-    logger.error({ err }, "Flatten error");
-    return { success: false, errorMessage: String(err) };
+    logger.error({ err }, "Flatten: position search network error");
+    return { success: false, errorMessage: `Position search error: ${String(err)}`, closed: 0 };
   }
+
+  if (positions.length === 0) {
+    logger.info({ accountId: ACCOUNT_ID }, "Flatten: no open positions — already flat");
+    return { success: true, closed: 0 };
+  }
+
+  // 2. Close each position with a market order in the opposite direction
+  const errors: string[] = [];
+  let closed = 0;
+
+  for (const pos of positions) {
+    const closingSide: 0 | 1 = pos.netSize > 0 ? 1 : 0; // long → sell, short → buy
+    const closingSize = Math.abs(pos.netSize);
+
+    logger.info(
+      { contractId: pos.contractId, netSize: pos.netSize, closingSide, closingSize },
+      "Flatten: closing position"
+    );
+
+    const result = await placeOrder({
+      contractId: pos.contractId,
+      side: closingSide,
+      size: closingSize,
+      orderType: 2, // market
+    });
+
+    if (result.success) {
+      closed++;
+      logger.info({ contractId: pos.contractId, orderId: result.orderId }, "Flatten: position closed");
+    } else {
+      const msg = `Failed to close ${pos.contractId}: ${result.errorMessage}`;
+      logger.error({ contractId: pos.contractId, error: result.errorMessage }, "Flatten: close order failed");
+      errors.push(msg);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { success: false, errorMessage: errors.join("; "), closed };
+  }
+
+  logger.info({ accountId: ACCOUNT_ID, closed }, "All positions flattened");
+  return { success: true, closed };
 }
