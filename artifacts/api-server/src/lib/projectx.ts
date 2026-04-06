@@ -346,7 +346,7 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
       return { success: false, errorMessage: `HTTP ${response.status}: ${rawBody}` };
     }
 
-    let data: { success: boolean; orderId?: string; errorMessage?: string | null; errorCode?: number | null };
+    let data: { success: boolean; orderId?: string | number; errorMessage?: string | null; errorCode?: number | null };
     try {
       data = JSON.parse(rawBody);
     } catch {
@@ -355,11 +355,12 @@ export async function placeOrder(opts: PlaceOrderOptions): Promise<OrderResponse
     }
 
     if (data.success) {
+      const orderId = data.orderId != null ? String(data.orderId) : undefined;
       logger.info(
-        { orderId: data.orderId, contract: opts.contractId, side: opts.side, size: opts.size },
+        { orderId, contract: opts.contractId, side: opts.side, size: opts.size },
         "Order placed successfully"
       );
-      return { success: true, orderId: data.orderId };
+      return { success: true, orderId };
     } else {
       const errMsg = data.errorMessage
         ? data.errorMessage
