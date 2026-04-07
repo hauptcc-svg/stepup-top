@@ -15,6 +15,8 @@ async function ensureConfig() {
         maxPositionSize: 1,
         allowedContracts: "ES,NQ,MES,MNQ,YM",
         telegramEnabled: false,
+        tpPoints: null,
+        slPoints: null,
       })
       .returning();
     return created;
@@ -31,6 +33,8 @@ router.get("/config", async (_req, res): Promise<void> => {
       maxPositionSize: cfg.maxPositionSize,
       allowedContracts: cfg.allowedContracts.split(",").map((c) => c.trim()),
       telegramEnabled: cfg.telegramEnabled,
+      tpPoints: cfg.tpPoints ?? null,
+      slPoints: cfg.slPoints ?? null,
     })
   );
 });
@@ -55,6 +59,8 @@ router.put("/config", async (req, res): Promise<void> => {
         ? updates.allowedContracts.join(",")
         : existing.allowedContracts,
       telegramEnabled: updates.telegramEnabled ?? existing.telegramEnabled,
+      tpPoints: "tpPoints" in updates ? (updates.tpPoints ?? null) : existing.tpPoints,
+      slPoints: "slPoints" in updates ? (updates.slPoints ?? null) : existing.slPoints,
     })
     .returning();
 
@@ -65,6 +71,8 @@ router.put("/config", async (req, res): Promise<void> => {
       maxPositionSize: cfg.maxPositionSize,
       allowedContracts: cfg.allowedContracts.split(",").map((c) => c.trim()),
       telegramEnabled: cfg.telegramEnabled,
+      tpPoints: cfg.tpPoints ?? null,
+      slPoints: cfg.slPoints ?? null,
     })
   );
 });

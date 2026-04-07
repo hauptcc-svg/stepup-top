@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { setWebhook } from "./lib/telegram";
+import { startBracketMonitor } from "./lib/bracketMonitor";
 
 const rawPort = process.env["PORT"];
 
@@ -24,8 +25,10 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 
+  // Start the bracket order monitor (polls every 30s for TP/SL fills)
+  startBracketMonitor();
+
   // Auto-register Telegram webhook on startup if token is configured
-  // Uses APP_URL env var if set, otherwise falls back to REPLIT_DOMAINS
   const appUrl =
     process.env.APP_URL?.trim() ||
     (process.env.REPLIT_DOMAINS

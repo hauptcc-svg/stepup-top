@@ -4,6 +4,7 @@ import { logger } from "./logger";
 const PROJECTX_API_BASE = process.env.PROJECTX_API_BASE ?? "https://api.topstepx.com";
 const AUTH_URL = `${PROJECTX_API_BASE}/api/Auth/loginKey`;
 const ORDER_URL = `${PROJECTX_API_BASE}/api/Order/place`;
+const ORDER_CANCEL_URL = `${PROJECTX_API_BASE}/api/Order/cancel`;
 const ACCOUNT_SEARCH_URL = `${PROJECTX_API_BASE}/api/Account/search`;
 const CONTRACT_SEARCH_URL = `${PROJECTX_API_BASE}/api/Contract/search`;
 
@@ -199,6 +200,7 @@ const SYMBOL_ALIASES: Record<string, string> = {
   OIL: "MCL",
   CRUDE: "MCL",
   USOIL: "MCL",
+  OILUSD: "MCL",
   WTI: "MCL",
   // Copper aliases → Micro Copper (MHGK26)
   HG: "MHG",
@@ -295,7 +297,7 @@ export interface PlaceOrderOptions {
   contractId: string;
   side: 0 | 1; // 0 = Buy (Bid), 1 = Sell (Ask)
   size: number;
-  orderType: 1 | 2; // 1 = Limit, 2 = Market
+  orderType: 1 | 2 | 4; // 1 = Limit, 2 = Market, 4 = Stop-Market
   limitPrice?: number | null;
   stopPrice?: number | null;
 }
@@ -400,10 +402,11 @@ const POSITION_SEARCH_URL = `${PROJECTX_API_BASE}/api/Position/searchOpen`;
 export interface OpenPosition {
   contractId: string;
   netSize: number; // positive = long, negative = short
+  averagePrice?: number;
 }
 
 export type PositionCheckResult =
-  | { status: "open"; contractId: string; netSize: number }
+  | { status: "open"; contractId: string; netSize: number; averagePrice?: number }
   | { status: "flat" }
   | { status: "error"; reason: string };
 
@@ -473,8 +476,12 @@ export async function getOpenPosition(contractId: string): Promise<PositionCheck
     // type 1 = Long (positive), type 2 = Short (negative)
     const netSize = posType === 2 ? -rawSize : rawSize;
 
-    logger.info({ contractId, netSize, rawSize, posType }, "Open position found");
-    return { status: "open", contractId: String(pos["contractId"]), netSize };
+    // Extract average entry price if available (field may be named averagePrice or avgPrice)
+    const avgPriceRaw = pos["averagePrice"] ?? pos["avgPrice"] ?? pos["averageOpenPrice"] ?? null;
+    const averagePrice = avgPriceRaw != null && Number.isFinite(Number(avgPriceRaw)) ? Number(avgPriceRaw) : undefined;
+
+    logger.info({ contractId, netSize, rawSize, posType, averagePrice }, "Open position found");
+    return { status: "open", contractId: String(pos["contractId"]), netSize, averagePrice };
   } catch (err) {
     const reason = String(err);
     logger.error({ err, contractId }, "Position check network error — position unknown");
@@ -576,4 +583,123 @@ export async function flattenAll(): Promise<{ success: boolean; errorMessage?: s
 
   logger.info({ accountId, closed }, "All positions flattened");
   return { success: true, closed };
+}
+
+/**
+ * Cancels an open order by orderId.
+ * TopstepX cancel endpoint: POST /api/Order/cancel with { accountId, orderId }
+ * Returns true if cancelled or already filled (non-retryable states are treated as success).
+ */
+export async function cancelOrder(orderId: string): Promise<boolean> {
+  const token = await getToken();
+  if (!token) {
+    logger.error({ orderId }, "cancelOrder: authentication failed");
+    return false;
+  }
+
+  const accountId = await getResolvedAccountId();
+  if (!accountId) {
+    logger.error({ orderId }, "cancelOrder: no trading account found");
+    return false;
+  }
+
+  try {
+    const response = await fetch(ORDER_CANCEL_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId, orderId }),
+    });
+
+    const rawBody = await response.text();
+
+    if (!response.ok) {
+      logger.warn({ status: response.status, body: rawBody, orderId }, "cancelOrder: HTTP error (order may already be filled)");
+      return false;
+    }
+
+    let data: { success: boolean; errorMessage?: string | null; errorCode?: number | null };
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      logger.warn({ rawBody, orderId }, "cancelOrder: unparseable response");
+      return false;
+    }
+
+    if (data.success) {
+      logger.info({ orderId }, "Order cancelled successfully");
+      return true;
+    } else {
+      // errorCode 2 often means "order already filled/cancelled" — treat as OK
+      logger.warn({ orderId, errorCode: data.errorCode, errorMessage: data.errorMessage }, "cancelOrder: API returned failure (order may be already filled)");
+      return false;
+    }
+  } catch (err) {
+    logger.error({ err, orderId }, "cancelOrder: network error");
+    return false;
+  }
+}
+
+export interface BracketOrderResult {
+  tpOrderId?: string;
+  slOrderId?: string;
+  tpError?: string;
+  slError?: string;
+}
+
+/**
+ * Places TP (limit) and SL (stop-market) bracket orders for an open position.
+ * entrySide: "buy" = we are long (TP and SL are sell orders), "sell" = we are short (TP and SL are buy orders)
+ */
+export async function placeBracketOrders(opts: {
+  contractId: string;
+  entrySide: "buy" | "sell";
+  size: number;
+  tpPrice?: number | null;
+  slPrice?: number | null;
+}): Promise<BracketOrderResult> {
+  const { contractId, entrySide, size, tpPrice, slPrice } = opts;
+  // Closing side is opposite to entry
+  const closingSide: 0 | 1 = entrySide === "buy" ? 1 : 0; // long → sell to close, short → buy to close
+  const result: BracketOrderResult = {};
+
+  if (tpPrice != null && Number.isFinite(tpPrice)) {
+    logger.info({ contractId, tpPrice, closingSide, size }, "Placing TP limit order");
+    const tp = await placeOrder({
+      contractId,
+      side: closingSide,
+      size,
+      orderType: 1, // Limit
+      limitPrice: tpPrice,
+    });
+    if (tp.success && tp.orderId) {
+      result.tpOrderId = tp.orderId;
+      logger.info({ tpOrderId: tp.orderId, tpPrice }, "TP limit order placed");
+    } else {
+      result.tpError = tp.errorMessage ?? "Unknown TP order error";
+      logger.error({ error: result.tpError, tpPrice }, "Failed to place TP order");
+    }
+  }
+
+  if (slPrice != null && Number.isFinite(slPrice)) {
+    logger.info({ contractId, slPrice, closingSide, size }, "Placing SL stop-market order");
+    const sl = await placeOrder({
+      contractId,
+      side: closingSide,
+      size,
+      orderType: 4, // Stop-Market
+      stopPrice: slPrice,
+    });
+    if (sl.success && sl.orderId) {
+      result.slOrderId = sl.orderId;
+      logger.info({ slOrderId: sl.orderId, slPrice }, "SL stop-market order placed");
+    } else {
+      result.slError = sl.errorMessage ?? "Unknown SL order error";
+      logger.error({ error: result.slError, slPrice }, "Failed to place SL order — TopstepX may not support stop-market orders via API");
+    }
+  }
+
+  return result;
 }

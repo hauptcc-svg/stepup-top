@@ -129,6 +129,63 @@ export async function notifyPositionSizeExceeded(opts: {
   );
 }
 
+export async function notifyBracketPlaced(opts: {
+  contract: string;
+  side: string;
+  tpPrice?: number | null;
+  slPrice?: number | null;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  const dir = opts.side === "buy" ? "LONG" : "SHORT";
+  const tpLine = opts.tpPrice != null ? `\nTP: <b>${opts.tpPrice}</b>` : "";
+  const slLine = opts.slPrice != null ? `\nSL: <b>${opts.slPrice}</b>` : "";
+  await sendMessage(
+    chatId,
+    `🎯 <b>BRACKET SET — ${opts.contract} ${dir}</b>${tpLine}${slLine}`
+  );
+}
+
+export async function notifyTpHit(opts: {
+  contract: string;
+  tpPrice: number;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(
+    chatId,
+    `✅ <b>TP HIT — ${opts.contract}</b>\nClosed at <b>${opts.tpPrice}</b>`
+  );
+}
+
+export async function notifySlHit(opts: {
+  contract: string;
+  slPrice: number;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(
+    chatId,
+    `🛑 <b>SL HIT — ${opts.contract}</b>\nClosed at <b>${opts.slPrice}</b>`
+  );
+}
+
+export async function notifyBracketClosed(opts: {
+  contract: string;
+  tpPrice?: number | null;
+  slPrice?: number | null;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(
+    chatId,
+    `📊 <b>POSITION CLOSED — ${opts.contract}</b>\n` +
+    (opts.tpPrice != null ? `TP was set at ${opts.tpPrice}\n` : "") +
+    (opts.slPrice != null ? `SL was set at ${opts.slPrice}\n` : "") +
+    `<i>Remaining bracket orders cancelled.</i>`
+  );
+}
+
 export async function setWebhook(webhookUrl: string): Promise<boolean> {
   if (!BOT_TOKEN) return false;
   try {

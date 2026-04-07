@@ -1,7 +1,16 @@
 import { Router, type IRouter } from "express";
-import { db, ordersTable, activityLogsTable, botConfigTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { db, ordersTable, activityLogsTable, botConfigTable, bracketOrdersTable } from "@workspace/db";
 import { ReceiveWebhookBody } from "@workspace/api-zod";
-import { placeOrder, resolveContractId, normalizeSymbol, getOpenPosition, type PositionCheckResult } from "../lib/projectx";
+import {
+  placeOrder,
+  resolveContractId,
+  normalizeSymbol,
+  getOpenPosition,
+  cancelOrder,
+  placeBracketOrders,
+  type PositionCheckResult,
+} from "../lib/projectx";
 import {
   notifyOrderFilled,
   notifyOrderRejected,
@@ -9,6 +18,7 @@ import {
   notifyPositionFlip,
   notifySkippedSameDirection,
   notifyPositionSizeExceeded,
+  notifyBracketPlaced,
 } from "../lib/telegram";
 import { logger } from "../lib/logger";
 
@@ -17,6 +27,33 @@ const router: IRouter = Router();
 async function getConfig() {
   const [cfg] = await db.select().from(botConfigTable).limit(1);
   return cfg;
+}
+
+/**
+ * Cancel all active bracket orders for a given contractId.
+ * Called before placing new brackets on a flip, to clean up stale TP/SL orders.
+ */
+async function cancelActiveBracketsForContract(contractId: string): Promise<void> {
+  const active = await db
+    .select()
+    .from(bracketOrdersTable)
+    .where(eq(bracketOrdersTable.contractId, contractId))
+    .then((rows) => rows.filter((r) => r.status === "active"));
+
+  for (const bracket of active) {
+    if (bracket.tpOrderId) {
+      await cancelOrder(bracket.tpOrderId).catch(() => null);
+    }
+    if (bracket.slOrderId) {
+      await cancelOrder(bracket.slOrderId).catch(() => null);
+    }
+    await db
+      .update(bracketOrdersTable)
+      .set({ status: "cancelled", updatedAt: new Date() })
+      .where(eq(bracketOrdersTable.id, bracket.id));
+
+    logger.info({ bracketId: bracket.id, contractId }, "Cancelled stale bracket orders due to position flip");
+  }
 }
 
 /**
@@ -30,6 +67,10 @@ async function processWebhookOrder(rawData: {
   size: number;
   order_type?: "market" | "limit";
   price?: number;
+  tp_price?: number;
+  sl_price?: number;
+  tp_points?: number;
+  sl_points?: number;
 }): Promise<void> {
   const { side, size, order_type: orderType, price } = rawData;
   const contract = normalizeSymbol(rawData.contract);
@@ -97,9 +138,6 @@ async function processWebhookOrder(rawData: {
 
       if (isSameDirection) {
         // ── SAME-DIRECTION GUARD ──
-        // Already in this direction — skip to prevent position accumulation.
-        // This is the primary defence against runaway position buildup from
-        // duplicate signals or missed opposite-direction signals.
         const posDir = posIsLong ? "LONG" : "SHORT";
         const posSize = Math.abs(posResult.netSize);
 
@@ -120,11 +158,13 @@ async function processWebhookOrder(rawData: {
 
       if (isOpposite) {
         // ── FLIP LOGIC ──
-        // Opposing order: must close existing position first, then open new one.
         effectiveSize = Math.abs(posResult.netSize) + size;
         isFlip = true;
         const wasDir = posIsLong ? "LONG" : "SHORT";
         const newDir = side === "buy" ? "LONG" : "SHORT";
+
+        // Cancel any stale bracket orders for this contract before flipping
+        await cancelActiveBracketsForContract(resolvedContractId);
 
         await db.insert(activityLogsTable).values({
           eventType: "order_placed",
@@ -142,7 +182,6 @@ async function processWebhookOrder(rawData: {
       }
     } else if (posResult.status === "flat") {
       // ── MAX POSITION SIZE GUARD (new entries only) ──
-      // When entering from flat, cap at the configured max position size.
       if (size > maxPositionSize) {
         logger.warn(
           { contract, side, size, maxPositionSize },
@@ -183,7 +222,7 @@ async function processWebhookOrder(rawData: {
       return;
     }
 
-    // --- Place order ---
+    // --- Place entry order ---
     const result = await placeOrder({
       contractId: resolvedContractId,
       side: orderSide,
@@ -217,6 +256,88 @@ async function processWebhookOrder(rawData: {
         orderId: result.orderId,
         via: aliased ? rawData.contract : undefined,
       });
+
+      // ── TP / SL BRACKET ORDERS ──
+      // Resolve TP and SL prices using the priority chain:
+      // 1. Webhook tp_price/sl_price (absolute, from strategy)
+      // 2. Webhook tp_points/sl_points (relative, per-signal override)
+      // 3. Global config tpPoints/slPoints (dashboard defaults)
+      const isLong = side === "buy";
+
+      let resolvedTpPrice: number | null = null;
+      let resolvedSlPrice: number | null = null;
+
+      if (rawData.tp_price != null && Number.isFinite(rawData.tp_price)) {
+        resolvedTpPrice = rawData.tp_price;
+      } else {
+        const tpPts = rawData.tp_points ?? cfg?.tpPoints ?? null;
+        if (tpPts != null && tpPts > 0) {
+          // Need entry price — fetch from position, fallback to webhook price, fallback to null
+          const entryPrice = await getEntryPrice(resolvedContractId, price);
+          if (entryPrice != null) {
+            resolvedTpPrice = isLong ? entryPrice + tpPts : entryPrice - tpPts;
+          } else {
+            logger.warn({ contract }, "TP points configured but entry price unavailable — skipping TP");
+          }
+        }
+      }
+
+      if (rawData.sl_price != null && Number.isFinite(rawData.sl_price)) {
+        resolvedSlPrice = rawData.sl_price;
+      } else {
+        const slPts = rawData.sl_points ?? cfg?.slPoints ?? null;
+        if (slPts != null && slPts > 0) {
+          const entryPrice = await getEntryPrice(resolvedContractId, price);
+          if (entryPrice != null) {
+            resolvedSlPrice = isLong ? entryPrice - slPts : entryPrice + slPts;
+          } else {
+            logger.warn({ contract }, "SL points configured but entry price unavailable — skipping SL");
+          }
+        }
+      }
+
+      if (resolvedTpPrice != null || resolvedSlPrice != null) {
+        logger.info({ contract, resolvedTpPrice, resolvedSlPrice }, "Placing bracket orders");
+
+        const bracketResult = await placeBracketOrders({
+          contractId: resolvedContractId,
+          entrySide: side,
+          size: isFlip ? Math.min(safeSize, size) : safeSize, // For flips, bracket only the new position portion
+          tpPrice: resolvedTpPrice,
+          slPrice: resolvedSlPrice,
+        });
+
+        // Persist bracket to DB for monitor cleanup
+        await db.insert(bracketOrdersTable).values({
+          entryOrderId: result.orderId ?? null,
+          contract: contract.toUpperCase(),
+          contractId: resolvedContractId,
+          side,
+          entryPrice: null,
+          tpPrice: resolvedTpPrice,
+          slPrice: resolvedSlPrice,
+          tpOrderId: bracketResult.tpOrderId ?? null,
+          slOrderId: bracketResult.slOrderId ?? null,
+          status: "active",
+        });
+
+        const tpStr = resolvedTpPrice != null ? `TP@${resolvedTpPrice}` : "";
+        const slStr = resolvedSlPrice != null ? `SL@${resolvedSlPrice}` : "";
+        await db.insert(activityLogsTable).values({
+          eventType: "order_placed",
+          message: `Bracket orders placed for ${contract}: ${[tpStr, slStr].filter(Boolean).join(", ")}`,
+          details: JSON.stringify({
+            tpOrderId: bracketResult.tpOrderId,
+            slOrderId: bracketResult.slOrderId,
+            tpError: bracketResult.tpError,
+            slError: bracketResult.slError,
+          }),
+        });
+
+        if (bracketResult.tpOrderId || bracketResult.slOrderId) {
+          void notifyBracketPlaced({ contract, side, tpPrice: resolvedTpPrice, slPrice: resolvedSlPrice });
+        }
+      }
     } else {
       await db.insert(ordersTable).values({
         orderId: null,
@@ -248,11 +369,28 @@ async function processWebhookOrder(rawData: {
   }
 }
 
+/**
+ * Attempts to get the entry price for bracket order calculations.
+ * Tries: (1) live position averagePrice, (2) fallback price from webhook.
+ * Small delay allows market order to settle before querying.
+ */
+async function getEntryPrice(contractId: string, webhookPrice?: number): Promise<number | null> {
+  await new Promise((r) => setTimeout(r, 600)); // allow market order to settle
+  const pos = await getOpenPosition(contractId);
+  if (pos.status === "open" && pos.averagePrice != null) {
+    return pos.averagePrice;
+  }
+  if (webhookPrice != null && Number.isFinite(webhookPrice)) {
+    logger.info({ contractId, webhookPrice }, "Using webhook price as entry price fallback");
+    return webhookPrice;
+  }
+  return null;
+}
+
 router.post("/webhook", async (req, res): Promise<void> => {
   const parsed = ReceiveWebhookBody.safeParse(req.body);
 
   if (!parsed.success) {
-    // Invalid JSON structure — log and return 400 synchronously
     void db.insert(activityLogsTable).values({
       eventType: "webhook_received",
       message: "Invalid webhook payload — rejected",
@@ -266,7 +404,6 @@ router.post("/webhook", async (req, res): Promise<void> => {
   const contract = normalizeSymbol(rawContract);
   const aliased = contract !== rawContract.toUpperCase().trim();
 
-  // Log receipt synchronously (fast DB write) so the activity log shows it immediately
   void db.insert(activityLogsTable).values({
     eventType: "webhook_received",
     message: `Signal received: ${side.toUpperCase()} ${size} ${contract}${aliased ? ` (via ${rawContract})` : ""}`,
@@ -274,9 +411,6 @@ router.post("/webhook", async (req, res): Promise<void> => {
   });
 
   // ── Respond to TradingView IMMEDIATELY ──
-  // TradingView times out at ~5 seconds. All API calls (position check + order
-  // placement) are slow and unpredictable. By responding here we guarantee
-  // TradingView never marks this delivery as failed due to timeout.
   res.status(200).json({ success: true, message: "Signal received — processing order" });
 
   // Process the order in the background (fire and forget)

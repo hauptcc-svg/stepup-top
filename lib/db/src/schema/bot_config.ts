@@ -9,6 +9,8 @@ export const botConfigTable = pgTable("bot_config", {
   maxPositionSize: integer("max_position_size").notNull().default(1),
   allowedContracts: text("allowed_contracts").notNull().default("ES,NQ,MES,MNQ,YM"),
   telegramEnabled: boolean("telegram_enabled").notNull().default(false),
+  tpPoints: integer("tp_points"),
+  slPoints: integer("sl_points"),
 });
 
 export const insertBotConfigSchema = createInsertSchema(botConfigTable).omit({ id: true });

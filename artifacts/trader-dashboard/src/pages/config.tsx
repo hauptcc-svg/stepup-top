@@ -16,6 +16,8 @@ const configSchema = z.object({
   enabled: z.boolean(),
   defaultSize: z.coerce.number().int().min(1),
   maxPositionSize: z.coerce.number().int().min(1),
+  tpPoints: z.union([z.coerce.number().int().min(1), z.literal("")]).optional(),
+  slPoints: z.union([z.coerce.number().int().min(1), z.literal("")]).optional(),
   allowedContracts: z.string().min(1, "At least one contract required"),
   telegramEnabled: z.boolean(),
 });
@@ -38,7 +40,7 @@ export default function Config() {
           description: "Bot settings have been updated successfully.",
         });
       },
-      onError: (err) => {
+      onError: () => {
         toast({
           variant: "destructive",
           title: "Update Failed",
@@ -54,6 +56,8 @@ export default function Config() {
       enabled: false,
       defaultSize: 1,
       maxPositionSize: 1,
+      tpPoints: "",
+      slPoints: "",
       allowedContracts: "ES, NQ",
       telegramEnabled: false,
     },
@@ -67,6 +71,8 @@ export default function Config() {
         enabled: config.enabled,
         defaultSize: config.defaultSize,
         maxPositionSize: config.maxPositionSize,
+        tpPoints: config.tpPoints ?? "",
+        slPoints: config.slPoints ?? "",
         allowedContracts: config.allowedContracts.join(", "),
         telegramEnabled: config.telegramEnabled,
       });
@@ -80,11 +86,16 @@ export default function Config() {
       .map(c => c.trim().toUpperCase())
       .filter(Boolean);
 
+    const tpPoints = data.tpPoints === "" || data.tpPoints == null ? null : Number(data.tpPoints);
+    const slPoints = data.slPoints === "" || data.slPoints == null ? null : Number(data.slPoints);
+
     updateConfig.mutate({
       data: {
         enabled: data.enabled,
         defaultSize: data.defaultSize,
         maxPositionSize: data.maxPositionSize,
+        tpPoints,
+        slPoints,
         allowedContracts: contractsArray,
         telegramEnabled: data.telegramEnabled,
       }
@@ -172,6 +183,60 @@ export default function Config() {
                     )}
                   />
 
+                  <div className="p-4 border border-border rounded-lg bg-secondary/10 space-y-4">
+                    <div>
+                      <p className="font-mono text-xs font-bold uppercase text-foreground">Bracket Orders (TP / SL)</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Global defaults in price points from entry. Leave blank to disable.
+                        Override per-signal by sending <code className="font-mono text-xs bg-secondary px-1 rounded">tp_price</code> or <code className="font-mono text-xs bg-secondary px-1 rounded">tp_points</code> in the webhook.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <FormField
+                        control={form.control}
+                        name="tpPoints"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="font-mono text-xs font-bold uppercase text-green-500">TP Points</FormLabel>
+                            <FormControl>
+                              <Input
+                                type="number"
+                                min="1"
+                                placeholder="e.g. 100"
+                                {...field}
+                                value={field.value ?? ""}
+                                className="font-mono w-32"
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="slPoints"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="font-mono text-xs font-bold uppercase text-red-500">SL Points</FormLabel>
+                            <FormControl>
+                              <Input
+                                type="number"
+                                min="1"
+                                placeholder="e.g. 50"
+                                {...field}
+                                value={field.value ?? ""}
+                                className="font-mono w-32"
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                  </div>
+
                   <FormField
                     control={form.control}
                     name="allowedContracts"
@@ -230,6 +295,23 @@ export default function Config() {
               Ensure your TradingView alerts include the correct authentication headers if configured on the server.
             </AlertDescription>
           </Alert>
+
+          <Card className="bg-card">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">TP / SL Priority</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="text-sm space-y-3 text-muted-foreground">
+                <p className="text-xs leading-relaxed">Bracket prices are resolved in this order for each signal:</p>
+                <ol className="text-xs space-y-2 list-decimal list-inside">
+                  <li><code className="font-mono bg-secondary px-1 rounded">tp_price</code> — exact price from strategy (highest priority)</li>
+                  <li><code className="font-mono bg-secondary px-1 rounded">tp_points</code> — per-signal points override</li>
+                  <li>TP Points above — global dashboard default</li>
+                </ol>
+                <p className="text-xs text-muted-foreground/70 pt-1">The bot cancels the remaining bracket order automatically when the position closes.</p>
+              </div>
+            </CardContent>
+          </Card>
 
           <Card className="bg-card">
             <CardHeader className="pb-3">

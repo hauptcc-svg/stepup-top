@@ -30,6 +30,10 @@ export const ReceiveWebhookBody = zod.object({
     .enum(["market", "limit"])
     .default(receiveWebhookBodyOrderTypeDefault),
   price: zod.number().optional().describe("Price for limit orders"),
+  tp_price: zod.number().optional().describe("Absolute take profit price from strategy"),
+  sl_price: zod.number().optional().describe("Absolute stop loss price from strategy"),
+  tp_points: zod.number().optional().describe("Take profit distance in price points from entry"),
+  sl_points: zod.number().optional().describe("Stop loss distance in price points from entry"),
 });
 
 export const ReceiveWebhookResponse = zod.object({
@@ -129,6 +133,8 @@ export const GetConfigResponse = zod.object({
   allowedContracts: zod.array(zod.string()),
   webhookSecret: zod.string().nullish(),
   telegramEnabled: zod.boolean(),
+  tpPoints: zod.number().nullish(),
+  slPoints: zod.number().nullish(),
 });
 
 /**
@@ -141,6 +147,8 @@ export const UpdateConfigBody = zod.object({
   maxPositionSize: zod.number().optional(),
   allowedContracts: zod.array(zod.string()).optional(),
   telegramEnabled: zod.boolean().optional(),
+  tpPoints: zod.number().nullish(),
+  slPoints: zod.number().nullish(),
 });
 
 export const UpdateConfigResponse = zod.object({
@@ -150,6 +158,8 @@ export const UpdateConfigResponse = zod.object({
   allowedContracts: zod.array(zod.string()),
   webhookSecret: zod.string().nullish(),
   telegramEnabled: zod.boolean(),
+  tpPoints: zod.number().nullish(),
+  slPoints: zod.number().nullish(),
 });
 
 /**
