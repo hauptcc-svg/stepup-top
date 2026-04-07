@@ -213,16 +213,30 @@ export default function Dashboard() {
                   <Copy className="h-3 w-3" />
                 </Button>
               </div>
-              <div className="mt-4 text-xs text-muted-foreground space-y-2">
-                <p>Send POST requests with JSON payload:</p>
-                <pre className="p-2 bg-background border border-border rounded-md font-mono text-[10px] overflow-x-auto text-primary/80">
+              <div className="mt-4 text-xs text-muted-foreground space-y-3">
+                <div className="space-y-1">
+                  <p className="text-[10px] uppercase tracking-wider font-mono text-muted-foreground/70">Basic signal</p>
+                  <pre className="p-2 bg-background border border-border rounded-md font-mono text-[10px] overflow-x-auto text-primary/80">
 {`{
-  "contract": "ES",
-  "side": "buy",
+  "contract": "NAS100",
+  "side": "{{strategy.order.action}}",
   "size": 1,
   "order_type": "market"
 }`}
-                </pre>
+                  </pre>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[10px] uppercase tracking-wider font-mono text-muted-foreground/70">With TP / SL (strategy prices)</p>
+                  <pre className="p-2 bg-background border border-border rounded-md font-mono text-[10px] overflow-x-auto text-primary/80">
+{`{
+  "contract": "NAS100",
+  "side": "{{strategy.order.action}}",
+  "size": 1,
+  "tp_price": 21500.00,
+  "sl_price": 21350.00
+}`}
+                  </pre>
+                </div>
               </div>
             </CardContent>
           </Card>
