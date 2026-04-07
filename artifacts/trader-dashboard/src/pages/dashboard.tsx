@@ -226,15 +226,16 @@ export default function Dashboard() {
                   </pre>
                 </div>
                 <div className="space-y-1">
-                  <p className="text-[10px] uppercase tracking-wider font-mono text-muted-foreground/70">With TP / SL (strategy prices)</p>
+                  <p className="text-[10px] uppercase tracking-wider font-mono text-muted-foreground/70">With TP / SL — Pine Script alert()</p>
                   <pre className="p-2 bg-background border border-border rounded-md font-mono text-[10px] overflow-x-auto text-primary/80">
-{`{
-  "contract": "NAS100",
-  "side": "{{strategy.order.action}}",
-  "size": 1,
-  "tp_price": 21500.00,
-  "sl_price": 21350.00
-}`}
+{`tp = close + ta.atr(14) * 2.0
+sl = close - ta.atr(14) * 1.0
+alert(
+  '{"contract":"NAS100","side":"buy","size":1,' +
+  '"tp_price":' + str.tostring(tp, "#.##") + ',' +
+  '"sl_price":' + str.tostring(sl, "#.##") + '}',
+  alert.freq_once_per_bar_close
+)`}
                   </pre>
                 </div>
               </div>
