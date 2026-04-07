@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "xCtiUKvTtt4KZvD7mMZl2"
+uri = "file://attached_assets/CCHAOS21_Triple_X_FIXED.txt"
+type = "text"
+title = "CCHAOS21 Triple X — Fixed Pine Script"
