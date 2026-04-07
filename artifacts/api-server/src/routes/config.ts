@@ -12,6 +12,7 @@ async function ensureConfig() {
       .values({
         enabled: true,
         defaultSize: 1,
+        maxPositionSize: 1,
         allowedContracts: "ES,NQ,MES,MNQ,YM",
         telegramEnabled: false,
       })
@@ -27,6 +28,7 @@ router.get("/config", async (_req, res): Promise<void> => {
     GetConfigResponse.parse({
       enabled: cfg.enabled,
       defaultSize: cfg.defaultSize,
+      maxPositionSize: cfg.maxPositionSize,
       allowedContracts: cfg.allowedContracts.split(",").map((c) => c.trim()),
       telegramEnabled: cfg.telegramEnabled,
     })
@@ -48,6 +50,7 @@ router.put("/config", async (req, res): Promise<void> => {
     .set({
       enabled: updates.enabled ?? existing.enabled,
       defaultSize: updates.defaultSize ?? existing.defaultSize,
+      maxPositionSize: updates.maxPositionSize ?? existing.maxPositionSize,
       allowedContracts: updates.allowedContracts
         ? updates.allowedContracts.join(",")
         : existing.allowedContracts,
@@ -59,6 +62,7 @@ router.put("/config", async (req, res): Promise<void> => {
     UpdateConfigResponse.parse({
       enabled: cfg.enabled,
       defaultSize: cfg.defaultSize,
+      maxPositionSize: cfg.maxPositionSize,
       allowedContracts: cfg.allowedContracts.split(",").map((c) => c.trim()),
       telegramEnabled: cfg.telegramEnabled,
     })

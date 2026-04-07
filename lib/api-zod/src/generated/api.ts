@@ -125,6 +125,7 @@ export const GetAccountResponse = zod.object({
 export const GetConfigResponse = zod.object({
   enabled: zod.boolean(),
   defaultSize: zod.number(),
+  maxPositionSize: zod.number(),
   allowedContracts: zod.array(zod.string()),
   webhookSecret: zod.string().nullish(),
   telegramEnabled: zod.boolean(),
@@ -137,6 +138,7 @@ export const GetConfigResponse = zod.object({
 export const UpdateConfigBody = zod.object({
   enabled: zod.boolean().optional(),
   defaultSize: zod.number().optional(),
+  maxPositionSize: zod.number().optional(),
   allowedContracts: zod.array(zod.string()).optional(),
   telegramEnabled: zod.boolean().optional(),
 });
@@ -144,6 +146,7 @@ export const UpdateConfigBody = zod.object({
 export const UpdateConfigResponse = zod.object({
   enabled: zod.boolean(),
   defaultSize: zod.number(),
+  maxPositionSize: zod.number(),
   allowedContracts: zod.array(zod.string()),
   webhookSecret: zod.string().nullish(),
   telegramEnabled: zod.boolean(),

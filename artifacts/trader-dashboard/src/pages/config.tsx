@@ -15,6 +15,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 const configSchema = z.object({
   enabled: z.boolean(),
   defaultSize: z.coerce.number().int().min(1),
+  maxPositionSize: z.coerce.number().int().min(1),
   allowedContracts: z.string().min(1, "At least one contract required"),
   telegramEnabled: z.boolean(),
 });
@@ -52,6 +53,7 @@ export default function Config() {
     defaultValues: {
       enabled: false,
       defaultSize: 1,
+      maxPositionSize: 1,
       allowedContracts: "ES, NQ",
       telegramEnabled: false,
     },
@@ -64,6 +66,7 @@ export default function Config() {
       form.reset({
         enabled: config.enabled,
         defaultSize: config.defaultSize,
+        maxPositionSize: config.maxPositionSize,
         allowedContracts: config.allowedContracts.join(", "),
         telegramEnabled: config.telegramEnabled,
       });
@@ -81,6 +84,7 @@ export default function Config() {
       data: {
         enabled: data.enabled,
         defaultSize: data.defaultSize,
+        maxPositionSize: data.maxPositionSize,
         allowedContracts: contractsArray,
         telegramEnabled: data.telegramEnabled,
       }
@@ -143,6 +147,23 @@ export default function Config() {
                       <FormItem>
                         <FormLabel className="font-mono text-xs font-bold uppercase">Default Position Size</FormLabel>
                         <FormDescription className="text-xs mb-2">Fallback size used if webhook payload omits size.</FormDescription>
+                        <FormControl>
+                          <Input type="number" min="1" {...field} className="font-mono w-32" />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="maxPositionSize"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="font-mono text-xs font-bold uppercase">Max Position Size</FormLabel>
+                        <FormDescription className="text-xs mb-2">
+                          Hard cap on new entries. Same-direction signals are always skipped. Orders from flat that exceed this size are blocked.
+                        </FormDescription>
                         <FormControl>
                           <Input type="number" min="1" {...field} className="font-mono w-32" />
                         </FormControl>

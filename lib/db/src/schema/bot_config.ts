@@ -6,6 +6,7 @@ export const botConfigTable = pgTable("bot_config", {
   id: serial("id").primaryKey(),
   enabled: boolean("enabled").notNull().default(true),
   defaultSize: integer("default_size").notNull().default(1),
+  maxPositionSize: integer("max_position_size").notNull().default(1),
   allowedContracts: text("allowed_contracts").notNull().default("ES,NQ,MES,MNQ,YM"),
   telegramEnabled: boolean("telegram_enabled").notNull().default(false),
 });

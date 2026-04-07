@@ -9,6 +9,7 @@
 export interface BotConfig {
   enabled: boolean;
   defaultSize: number;
+  maxPositionSize: number;
   allowedContracts: string[];
   webhookSecret?: string | null;
   telegramEnabled: boolean;

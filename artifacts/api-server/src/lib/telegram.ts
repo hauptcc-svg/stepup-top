@@ -93,6 +93,42 @@ export async function notifyBotDisabled(contract: string, side: string): Promise
   await sendMessage(chatId, `🚫 <b>Alert received but bot is DISABLED</b>\n${side.toUpperCase()} ${contract} — skipped`);
 }
 
+export async function notifySkippedSameDirection(opts: {
+  contract: string;
+  side: string;
+  currentNetSize: number;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  const dir = opts.currentNetSize > 0 ? "LONG" : "SHORT";
+  const size = Math.abs(opts.currentNetSize);
+  await sendMessage(
+    chatId,
+    `⏭️ <b>SIGNAL SKIPPED — Already ${dir}</b>\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Signal: <b>${opts.side.toUpperCase()}</b> (same direction as current ${dir} ${size})\n` +
+    `<i>Same-direction guard active — no pyramid entries.</i>`
+  );
+}
+
+export async function notifyPositionSizeExceeded(opts: {
+  contract: string;
+  side: string;
+  requestedSize: number;
+  maxSize: number;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(
+    chatId,
+    `🛑 <b>ORDER BLOCKED — Max Position Size</b>\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Signal: <b>${opts.side.toUpperCase()} ${opts.requestedSize}</b>\n` +
+    `Max allowed: <b>${opts.maxSize}</b>\n` +
+    `<i>Increase Max Position Size in bot config to allow this.</i>`
+  );
+}
+
 export async function setWebhook(webhookUrl: string): Promise<boolean> {
   if (!BOT_TOKEN) return false;
   try {
