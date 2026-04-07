@@ -391,10 +391,12 @@ router.post("/webhook", async (req, res): Promise<void> => {
   const parsed = ReceiveWebhookBody.safeParse(req.body);
 
   if (!parsed.success) {
+    const rawBody = JSON.stringify(req.body ?? "").slice(0, 500);
+    logger.warn({ errors: parsed.error.flatten(), rawBody }, "Webhook payload failed validation — rejected");
     void db.insert(activityLogsTable).values({
       eventType: "webhook_received",
       message: "Invalid webhook payload — rejected",
-      details: parsed.error.message,
+      details: `${parsed.error.message} | body: ${rawBody}`,
     });
     res.status(400).json({ error: "Invalid request", details: parsed.error.message });
     return;

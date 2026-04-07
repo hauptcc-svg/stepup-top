@@ -22,10 +22,20 @@ export const HealthCheckResponse = zod.object({
 
 export const receiveWebhookBodyOrderTypeDefault = `market`;
 
+const sideCoerce = zod
+  .string()
+  .transform((v) => {
+    const lower = v.toLowerCase().trim();
+    if (lower === "buy" || lower === "long") return "buy" as const;
+    if (lower === "sell" || lower === "short") return "sell" as const;
+    return lower as "buy" | "sell";
+  })
+  .pipe(zod.enum(["buy", "sell"]));
+
 export const ReceiveWebhookBody = zod.object({
   contract: zod.string().describe("Contract symbol (e.g. ES, NQ, MES)"),
-  side: zod.enum(["buy", "sell"]),
-  size: zod.number().min(1),
+  side: sideCoerce,
+  size: zod.number().min(1).default(1),
   order_type: zod
     .enum(["market", "limit"])
     .default(receiveWebhookBodyOrderTypeDefault),
