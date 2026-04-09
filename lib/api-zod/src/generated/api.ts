@@ -33,7 +33,13 @@ const sideCoerce = zod
   .pipe(zod.enum(["buy", "sell"]));
 
 const priceCoerce = zod
-  .union([zod.number(), zod.string().transform((v) => parseFloat(v))])
+  .union([
+    zod.number(),
+    zod
+      .string()
+      .refine((v) => /^-?\d+(\.\d+)?$/.test(v.trim()), { message: "Must be a numeric string" })
+      .transform((v) => parseFloat(v)),
+  ])
   .refine((v) => Number.isFinite(v), { message: "Must be a finite number" })
   .optional();
 
