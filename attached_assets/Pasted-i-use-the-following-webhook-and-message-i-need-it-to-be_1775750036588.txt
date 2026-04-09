@@ -1,0 +1,83 @@
+i use the following webhook and message, i need it to be working with these, as I am creating an auto trader. i want no involvement in adding tps, sl, trailing stops etc. plan and advise
+
+
+
+What's Happening Right Now
+Your existing alert is set to fire on "Order fills" from the strategy. This means TradingView fires your webhook automatically for every order the strategy places — entries AND exits (including when the trailing stop triggers). That part is already working correctly.
+
+The {{strategy.order.action}} variable returns:
+
+"buy" → long entry or short close
+"sell" → long close or short entry
+So your auto-trader at hauptfx.replit.app is already receiving close signals when the trail fires. The core flow works.
+
+The Problem You Have
+Your current message sends this:
+
+{
+  "contract": "NAS100",
+  "side": "buy",
+  "size": 1,
+  "order_type": "market"
+}
+
+This opens a raw market order with no stop loss at the broker. TradingView holds the SL/TP/trail logic internally. This means:
+
+If TradingView disconnects, your chart is closed, or your internet drops between entry and exit — the broker position has zero protection. It stays open with no stop until TradingView reconnects and fires the exit.
+
+That is the only real gap. Everything else works.
+
+The Other Problem — Trail Delay
+The trailing stop in the current script activates and trails inside TradingView. On a live 15m chart, TradingView checks these conditions at bar close (every 15 minutes). So the sequence is:
+
+Price hits trail level intrabar
+        ↓
+TradingView waits until bar closes
+        ↓
+Fires webhook exit signal (up to 15 min later)
+        ↓
+Your auto-trader closes position
+
+In a fast-moving NAS100 market, a 15-minute delay on a trailing stop close is significant.
+
+The Plan — Two Changes Needed
+Change 1 — Send the SL Price With Every Entry
+Modify the Pine script to embed the stop loss price inside the strategy.entry comment. TradingView lets you pass this through via {{strategy.order.comment}} in your webhook message.
+
+Your message would become:
+
+{
+  "contract": "NAS100",
+  "side": "{{strategy.order.action}}",
+  "size": 1,
+  "order_type": "market",
+  "stop_loss": "{{strategy.order.comment}}"
+}
+
+The script would inject the actual SL price into the comment field on entry. Your auto-trader receives the SL level and sets it immediately at the broker — so even if TradingView goes dark, the broker is protected.
+
+Change 2 — Replace Trail With Intrabar Alert Logic
+Instead of relying on strategy.exit() trailing stop (which only checks at bar close), the script adds an explicit alert() call that fires intrabar when price crosses the trail activation level. This fires immediately mid-candle, not at close.
+
+The close signal format stays identical to what your auto-trader already expects:
+
+{
+  "contract": "NAS100",
+  "side": "sell",
+  "size": 1,
+  "order_type": "market"
+}
+
+Summary of What You Need
+What	How
+Entry signal	Already working via Order fills webhook
+SL at broker	Add SL price to entry webhook via {{strategy.order.comment}}
+Exit signal (TP/trail)	Already fires via Order fills — but with 15m delay
+Fix trail delay	Replace strategy.exit trail with intrabar alert() condition
+TP at broker	Send TP price in entry comment alongside SL
+Before I Make the Changes
+Confirm two things:
+
+Does your auto-trader at hauptfx.replit.app support receiving stop_loss and take_profit fields in the JSON? If not, the broker-side protection plan changes.
+
+Do you want the trail managed by TradingView (15m delay, simpler) or intrabar alerts (immediate, more complex)? For a prop firm like TopStep where risk limits matter, intrabar is safer.
