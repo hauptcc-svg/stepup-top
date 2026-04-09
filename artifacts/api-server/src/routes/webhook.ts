@@ -19,8 +19,19 @@ import {
   notifySkippedSameDirection,
   notifyPositionSizeExceeded,
   notifyBracketPlaced,
+  notifyDuplicateSignal,
+  notifySignalInFlight,
 } from "../lib/telegram";
+
 import { logger } from "../lib/logger";
+
+// ── Deduplication: reject identical signals within a 60-second window ──
+// Fingerprint = contract-side-size. Persists across requests (module-level).
+const recentSignals = new Map<string, true>();
+
+// ── In-flight lock: reject new signals for a contract while an order is processing ──
+// Scoped per contract — locking MES does not affect MNQ or any other symbol.
+const inFlightLocks = new Map<string, true>();
 
 const router: IRouter = Router();
 
@@ -406,6 +417,40 @@ router.post("/webhook", async (req, res): Promise<void> => {
   const contract = normalizeSymbol(rawContract);
   const aliased = contract !== rawContract.toUpperCase().trim();
 
+  // ── Guard 1: Deduplication (60-second window) ──
+  const fingerprint = `${contract}-${side}-${size}`;
+  if (recentSignals.has(fingerprint)) {
+    logger.warn({ fingerprint, contract, side, size }, "Duplicate signal rejected — within 60s window");
+    void db.insert(activityLogsTable).values({
+      eventType: "webhook_received",
+      message: `🔁 Duplicate signal rejected: ${fingerprint}`,
+      details: JSON.stringify({ fingerprint, ...parsed.data, resolvedContract: contract }),
+    });
+    void notifyDuplicateSignal({ contract, side, size, fingerprint });
+    res.status(200).json({ success: true, message: "Duplicate signal — ignored" });
+    return;
+  }
+
+  // ── Guard 2: Per-contract in-flight lock ──
+  if (inFlightLocks.has(contract)) {
+    logger.warn({ contract, side, size }, "Order in-flight for contract — signal rejected");
+    void db.insert(activityLogsTable).values({
+      eventType: "webhook_received",
+      message: `⏳ Signal rejected — order in-flight for ${contract}`,
+      details: JSON.stringify({ ...parsed.data, resolvedContract: contract }),
+    });
+    void notifySignalInFlight({ contract, side, size });
+    res.status(200).json({ success: true, message: "Order in-flight — signal ignored" });
+    return;
+  }
+
+  // Register dedup fingerprint — auto-expires after 60 seconds
+  recentSignals.set(fingerprint, true);
+  setTimeout(() => recentSignals.delete(fingerprint), 60_000);
+
+  // Acquire per-contract in-flight lock — released in finally block below
+  inFlightLocks.set(contract, true);
+
   void db.insert(activityLogsTable).values({
     eventType: "webhook_received",
     message: `Signal received: ${side.toUpperCase()} ${size} ${contract}${aliased ? ` (via ${rawContract})` : ""}`,
@@ -415,8 +460,10 @@ router.post("/webhook", async (req, res): Promise<void> => {
   // ── Respond to TradingView IMMEDIATELY ──
   res.status(200).json({ success: true, message: "Signal received — processing order" });
 
-  // Process the order in the background (fire and forget)
-  void processWebhookOrder(parsed.data);
+  // Process the order in the background; always release the lock when done
+  void processWebhookOrder(parsed.data).finally(() => {
+    inFlightLocks.delete(contract);
+  });
 });
 
 export default router;

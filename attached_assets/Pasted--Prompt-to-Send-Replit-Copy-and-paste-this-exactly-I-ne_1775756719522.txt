@@ -1,0 +1,38 @@
+## Prompt to Send Replit
+
+Copy and paste this exactly:
+
+---
+
+I need two changes made to the webhook handler in the Express API server. Both are TypeScript. The stack is Node.js ESM, Express, Drizzle/PostgreSQL, Zod.
+
+**Fix 1 — Webhook Deduplication (60-second window)**
+
+In the webhook POST handler, before any order logic runs, add a deduplication check using an in-memory Map:
+
+- Build a fingerprint string from the incoming payload: `contract + "-" + side + "-" + size`
+- Check if that fingerprint exists in the Map
+- If it exists: log it as a duplicate, send a Telegram notification saying "Duplicate signal rejected: [fingerprint]", and return HTTP 200 immediately — do not proceed to order logic
+- If it does not exist: add it to the Map, set a `setTimeout` to delete it after 60 seconds, then continue processing normally
+
+The Map should be module-level so it persists across requests. TypeScript type: `Map<string, true>`
+
+**Fix 2 — Per-Contract In-Flight Lock**
+
+Add a second module-level Map for in-flight locks: `Map<string, true>`
+
+In the webhook handler, after the deduplication check and before calling getOpenPosition() or placing any order:
+
+- Check if the contract from the payload has an active lock
+- If locked: log "order in-flight for [contract], signal rejected", send Telegram notification, return HTTP 200
+- If not locked: set the lock for that contract, then proceed with order logic
+- Use a try/finally block to guarantee the lock is always released after the broker API call completes — whether it succeeds or fails
+
+The lock scope must be per-contract only. Locking NAS100 must not block WTI or any other contract.
+
+**Both fixes must:**
+- Always return HTTP 200 to TradingView even when rejecting — returning any other status causes TradingView to retry
+- Log every rejection to the existing activity log with full payload and reason
+- Send a Telegram alert on every rejection so I can monitor it in real time
+
+Do not change any other logic. Do not modify the position check, flip logic, or order placement. Only add these two guards at the top of the webhook handler.

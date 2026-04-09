@@ -87,6 +87,40 @@ export async function notifyPositionFlip(opts: {
   await sendMessage(chatId, msg);
 }
 
+export async function notifyDuplicateSignal(opts: {
+  contract: string;
+  side: string;
+  size: number;
+  fingerprint: string;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(
+    chatId,
+    `🔁 <b>DUPLICATE SIGNAL REJECTED</b>\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Side: <b>${opts.side.toUpperCase()}</b> | Size: <b>${opts.size}</b>\n` +
+    `Fingerprint: <code>${opts.fingerprint}</code>\n` +
+    `Reason: Identical signal received within 60s window — ignored`
+  );
+}
+
+export async function notifySignalInFlight(opts: {
+  contract: string;
+  side: string;
+  size: number;
+}): Promise<void> {
+  const chatId = getChatId();
+  if (!chatId) return;
+  await sendMessage(
+    chatId,
+    `⏳ <b>SIGNAL REJECTED — ORDER IN-FLIGHT</b>\n` +
+    `Contract: <b>${opts.contract}</b>\n` +
+    `Side: <b>${opts.side.toUpperCase()}</b> | Size: <b>${opts.size}</b>\n` +
+    `Reason: A previous order for <b>${opts.contract}</b> is still being processed`
+  );
+}
+
 export async function notifyBotDisabled(contract: string, side: string): Promise<void> {
   const chatId = getChatId();
   if (!chatId) return;
