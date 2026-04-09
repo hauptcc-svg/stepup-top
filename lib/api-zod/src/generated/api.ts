@@ -32,19 +32,35 @@ const sideCoerce = zod
   })
   .pipe(zod.enum(["buy", "sell"]));
 
-export const ReceiveWebhookBody = zod.object({
-  contract: zod.string().describe("Contract symbol (e.g. ES, NQ, MES)"),
-  side: sideCoerce,
-  size: zod.number().min(1).default(1),
-  order_type: zod
-    .enum(["market", "limit"])
-    .default(receiveWebhookBodyOrderTypeDefault),
-  price: zod.number().optional().describe("Price for limit orders"),
-  tp_price: zod.number().optional().describe("Absolute take profit price from strategy"),
-  sl_price: zod.number().optional().describe("Absolute stop loss price from strategy"),
-  tp_points: zod.number().optional().describe("Take profit distance in price points from entry"),
-  sl_points: zod.number().optional().describe("Stop loss distance in price points from entry"),
-});
+const priceCoerce = zod
+  .union([zod.number(), zod.string().transform((v) => parseFloat(v))])
+  .refine((v) => Number.isFinite(v), { message: "Must be a finite number" })
+  .optional();
+
+export const ReceiveWebhookBody = zod
+  .object({
+    contract: zod.string().describe("Contract symbol (e.g. ES, NQ, MES)"),
+    side: sideCoerce,
+    size: zod.number().min(1).default(1),
+    order_type: zod
+      .enum(["market", "limit"])
+      .default(receiveWebhookBodyOrderTypeDefault),
+    price: priceCoerce.describe("Price for limit orders"),
+    tp_price: priceCoerce.describe("Absolute take profit price from strategy"),
+    sl_price: priceCoerce.describe("Absolute stop loss price from strategy"),
+    take_profit: priceCoerce.describe("Alias for tp_price (Claude Code strategy format)"),
+    stop_loss: priceCoerce.describe("Alias for sl_price (Claude Code strategy format)"),
+    tp_points: zod.number().optional().describe("Take profit distance in price points from entry"),
+    sl_points: zod.number().optional().describe("Stop loss distance in price points from entry"),
+  })
+  .transform((data) => {
+    const { take_profit, stop_loss, ...rest } = data;
+    return {
+      ...rest,
+      tp_price: rest.tp_price ?? take_profit,
+      sl_price: rest.sl_price ?? stop_loss,
+    };
+  });
 
 export const ReceiveWebhookResponse = zod.object({
   success: zod.boolean(),
