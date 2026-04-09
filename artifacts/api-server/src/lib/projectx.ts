@@ -700,6 +700,48 @@ export async function searchOpenOrderIds(contractId: string): Promise<string[]> 
   }
 }
 
+/**
+ * Tick sizes per contract symbol (minimum price increment accepted by TopstepX).
+ * Prices not aligned to tick size are rejected with errorCode 2.
+ */
+const TICK_SIZES: Record<string, number> = {
+  MNQ: 0.25,
+  MES: 0.25,
+  MYM: 1.0,
+  MGC: 0.10,
+  MCL: 0.01,
+  M2K: 0.10,
+  MHG: 0.0005,
+  // Standard (non-micro) contracts if ever used
+  NQ:  0.25,
+  ES:  0.25,
+  YM:  1.0,
+  GC:  0.10,
+  CL:  0.01,
+};
+
+/**
+ * Extracts the base symbol from a TopstepX contractId.
+ * e.g. "CON.F.US.MNQ.M26" → "MNQ", "CON.F.US.MES.H26" → "MES"
+ */
+function symbolFromContractId(contractId: string): string {
+  // Format: CON.F.US.<SYMBOL>.<MONTH><YEAR>
+  const parts = contractId.toUpperCase().split(".");
+  return parts[3] ?? "";
+}
+
+/**
+ * Rounds a price to the nearest valid tick for the given contract.
+ * Prevents "Invalid limit/stop price. Price is not aligned to tick size." errors.
+ */
+function roundToTick(price: number, contractId: string): number {
+  const symbol = symbolFromContractId(contractId);
+  const tick = TICK_SIZES[symbol];
+  if (!tick) return price; // unknown contract — pass through as-is
+  // Round to nearest tick using integer arithmetic to avoid floating-point drift
+  return Math.round(price / tick) * tick;
+}
+
 export interface BracketOrderResult {
   tpOrderId?: string;
   slOrderId?: string;
@@ -724,13 +766,17 @@ export async function placeBracketOrders(opts: {
   const result: BracketOrderResult = {};
 
   if (tpPrice != null && Number.isFinite(tpPrice)) {
-    logger.info({ contractId, tpPrice, closingSide, size }, "Placing TP limit order");
+    const alignedTpPrice = roundToTick(tpPrice, contractId);
+    if (alignedTpPrice !== tpPrice) {
+      logger.info({ contractId, original: tpPrice, aligned: alignedTpPrice }, "TP price rounded to tick size");
+    }
+    logger.info({ contractId, tpPrice: alignedTpPrice, closingSide, size }, "Placing TP limit order");
     const tp = await placeOrder({
       contractId,
       side: closingSide,
       size,
       orderType: 1, // Limit
-      limitPrice: tpPrice,
+      limitPrice: alignedTpPrice,
     });
     if (tp.success && tp.orderId) {
       result.tpOrderId = tp.orderId;
@@ -742,20 +788,24 @@ export async function placeBracketOrders(opts: {
   }
 
   if (slPrice != null && Number.isFinite(slPrice)) {
-    logger.info({ contractId, slPrice, closingSide, size }, "Placing SL stop-market order");
+    const alignedSlPrice = roundToTick(slPrice, contractId);
+    if (alignedSlPrice !== slPrice) {
+      logger.info({ contractId, original: slPrice, aligned: alignedSlPrice }, "SL price rounded to tick size");
+    }
+    logger.info({ contractId, slPrice: alignedSlPrice, closingSide, size }, "Placing SL stop-market order");
     const sl = await placeOrder({
       contractId,
       side: closingSide,
       size,
       orderType: 4, // Stop-Market
-      stopPrice: slPrice,
+      stopPrice: alignedSlPrice,
     });
     if (sl.success && sl.orderId) {
       result.slOrderId = sl.orderId;
-      logger.info({ slOrderId: sl.orderId, slPrice }, "SL stop-market order placed");
+      logger.info({ slOrderId: sl.orderId, slPrice: alignedSlPrice }, "SL stop-market order placed");
     } else {
       result.slError = sl.errorMessage ?? "Unknown SL order error";
-      logger.error({ error: result.slError, slPrice }, "Failed to place SL order — TopstepX may not support stop-market orders via API");
+      logger.error({ error: result.slError, slPrice: alignedSlPrice }, "Failed to place SL order — TopstepX may not support stop-market orders via API");
     }
   }
 
