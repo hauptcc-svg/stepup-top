@@ -166,17 +166,18 @@ export async function notifyPositionSizeExceeded(opts: {
 export async function notifyBracketPlaced(opts: {
   contract: string;
   side: string;
+  entryPrice?: number | null;
   tpPrice?: number | null;
   slPrice?: number | null;
 }): Promise<void> {
   const chatId = getChatId();
   if (!chatId) return;
-  const dir = opts.side === "buy" ? "LONG" : "SHORT";
-  const tpLine = opts.tpPrice != null ? `\nTP: <b>${opts.tpPrice}</b>` : "";
-  const slLine = opts.slPrice != null ? `\nSL: <b>${opts.slPrice}</b>` : "";
+  const entryPart = opts.entryPrice != null ? `Entry: <b>${opts.entryPrice}</b> | ` : "";
+  const tpPart = opts.tpPrice != null ? `TP: <b>${opts.tpPrice}</b>` : "TP: —";
+  const slPart = opts.slPrice != null ? `SL: <b>${opts.slPrice}</b>` : "SL: —";
   await sendMessage(
     chatId,
-    `🎯 <b>BRACKET SET — ${opts.contract} ${dir}</b>${tpLine}${slLine}`
+    `🎯 <b>Bracket set — ${opts.contract}</b>\n${entryPart}${tpPart} | ${slPart}`
   );
 }
 

@@ -28,9 +28,10 @@ const sideCoerce = zod
     const lower = v.toLowerCase().trim();
     if (lower === "buy" || lower === "long") return "buy" as const;
     if (lower === "sell" || lower === "short") return "sell" as const;
-    return lower as "buy" | "sell";
+    if (lower === "close" || lower === "flat" || lower === "exit") return "close" as const;
+    return lower as "buy" | "sell" | "close";
   })
-  .pipe(zod.enum(["buy", "sell"]));
+  .pipe(zod.enum(["buy", "sell", "close"]));
 
 const priceCoerce = zod
   .union([

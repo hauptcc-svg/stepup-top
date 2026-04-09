@@ -9,6 +9,7 @@ import {
   getOpenPosition,
   cancelOrder,
   placeBracketOrders,
+  searchOpenOrderIds,
   type PositionCheckResult,
 } from "../lib/projectx";
 import {
@@ -74,7 +75,7 @@ async function cancelActiveBracketsForContract(contractId: string): Promise<void
  */
 async function processWebhookOrder(rawData: {
   contract: string;
-  side: "buy" | "sell";
+  side: "buy" | "sell" | "close";
   size: number;
   order_type?: "market" | "limit";
   price?: number;
@@ -86,6 +87,109 @@ async function processWebhookOrder(rawData: {
   const { side, size, order_type: orderType, price } = rawData;
   const contract = normalizeSymbol(rawData.contract);
   const aliased = contract !== rawData.contract.toUpperCase().trim();
+
+  // ── CLOSE HANDLER ──
+  if (side === "close") {
+    try {
+      const resolvedContractId = await resolveContractId(contract);
+      if (!resolvedContractId) {
+        await db.insert(activityLogsTable).values({
+          eventType: "order_failed",
+          message: `Close signal: could not resolve contract ID for ${contract}`,
+        });
+        return;
+      }
+
+      // Step 1: Cancel ALL open orders for this contract (clears stale TP and SL)
+      const openOrderIds = await searchOpenOrderIds(resolvedContractId);
+      let cancelledCount = 0;
+      for (const orderId of openOrderIds) {
+        const ok = await cancelOrder(orderId);
+        if (ok) cancelledCount++;
+      }
+
+      // Also mark any active DB bracket records as cancelled
+      const activeBrackets = await db
+        .select()
+        .from(bracketOrdersTable)
+        .where(eq(bracketOrdersTable.contractId, resolvedContractId))
+        .then((rows) => rows.filter((r) => r.status === "active"));
+      for (const bracket of activeBrackets) {
+        await db
+          .update(bracketOrdersTable)
+          .set({ status: "cancelled", updatedAt: new Date() })
+          .where(eq(bracketOrdersTable.id, bracket.id));
+      }
+
+      logger.info({ contract, cancelledCount, openOrderIds }, "Close signal: cancelled open orders");
+
+      // Step 2: Check if position is already flat
+      const posResult = await getOpenPosition(resolvedContractId);
+
+      if (posResult.status === "flat" || (posResult.status === "open" && posResult.netSize === 0)) {
+        await db.insert(activityLogsTable).values({
+          eventType: "order_placed",
+          message: `Position already closed — bracket orders cancelled (${cancelledCount} order(s) cleared) for ${contract}`,
+          details: JSON.stringify({ contract, cancelledCount, openOrderIds }),
+        });
+        logger.info({ contract }, "Close signal: position already flat");
+        return;
+      }
+
+      if (posResult.status === "error") {
+        await db.insert(activityLogsTable).values({
+          eventType: "order_failed",
+          message: `Close signal: position check failed for ${contract} — ${posResult.reason}`,
+        });
+        return;
+      }
+
+      // Step 3: Place market order to close the position
+      const closingSide: 0 | 1 = posResult.netSize > 0 ? 1 : 0; // long → sell, short → buy
+      const closingSize = Math.round(Math.abs(posResult.netSize));
+
+      const closeResult = await placeOrder({
+        contractId: resolvedContractId,
+        side: closingSide,
+        size: closingSize,
+        orderType: 2, // Market
+      });
+
+      if (closeResult.success) {
+        await db.insert(ordersTable).values({
+          orderId: closeResult.orderId ?? null,
+          contract: contract.toUpperCase(),
+          side: closingSide === 1 ? "sell" : "buy",
+          size: closingSize,
+          orderType: "market",
+          price: null,
+          status: "filled",
+          source: "webhook",
+        });
+        await db.insert(activityLogsTable).values({
+          eventType: "order_placed",
+          message: `Position closed: ${contract} ${closingSize} lot(s) (ID: ${closeResult.orderId}) — ${cancelledCount} bracket order(s) cancelled`,
+          details: JSON.stringify({ orderId: closeResult.orderId, contract, closingSize, cancelledCount }),
+        });
+        logger.info({ contract, orderId: closeResult.orderId, closingSize }, "Close signal: position closed");
+      } else {
+        await db.insert(activityLogsTable).values({
+          eventType: "order_failed",
+          message: `Close signal failed for ${contract}: ${closeResult.errorMessage}`,
+          details: closeResult.errorMessage ?? undefined,
+        });
+        logger.error({ contract, error: closeResult.errorMessage }, "Close signal: market order failed");
+      }
+    } catch (err) {
+      logger.error({ err, contract }, "Unhandled error in close handler");
+      await db.insert(activityLogsTable).values({
+        eventType: "order_failed",
+        message: `Unhandled error in close handler for ${contract}`,
+        details: String(err),
+      }).catch(() => null);
+    }
+    return;
+  }
 
   try {
     // --- Config check ---
@@ -275,6 +379,9 @@ async function processWebhookOrder(rawData: {
       // 3. Global config tpPoints/slPoints (dashboard defaults)
       const isLong = side === "buy";
 
+      // Fetch fill price once — used for point-based calculations and Telegram notification
+      const fillPrice = await getEntryPrice(resolvedContractId, price);
+
       let resolvedTpPrice: number | null = null;
       let resolvedSlPrice: number | null = null;
 
@@ -283,10 +390,8 @@ async function processWebhookOrder(rawData: {
       } else {
         const tpPts = rawData.tp_points ?? cfg?.tpPoints ?? null;
         if (tpPts != null && tpPts > 0) {
-          // Need entry price — fetch from position, fallback to webhook price, fallback to null
-          const entryPrice = await getEntryPrice(resolvedContractId, price);
-          if (entryPrice != null) {
-            resolvedTpPrice = isLong ? entryPrice + tpPts : entryPrice - tpPts;
+          if (fillPrice != null) {
+            resolvedTpPrice = isLong ? fillPrice + tpPts : fillPrice - tpPts;
           } else {
             logger.warn({ contract }, "TP points configured but entry price unavailable — skipping TP");
           }
@@ -298,9 +403,8 @@ async function processWebhookOrder(rawData: {
       } else {
         const slPts = rawData.sl_points ?? cfg?.slPoints ?? null;
         if (slPts != null && slPts > 0) {
-          const entryPrice = await getEntryPrice(resolvedContractId, price);
-          if (entryPrice != null) {
-            resolvedSlPrice = isLong ? entryPrice - slPts : entryPrice + slPts;
+          if (fillPrice != null) {
+            resolvedSlPrice = isLong ? fillPrice - slPts : fillPrice + slPts;
           } else {
             logger.warn({ contract }, "SL points configured but entry price unavailable — skipping SL");
           }
@@ -308,12 +412,12 @@ async function processWebhookOrder(rawData: {
       }
 
       if (resolvedTpPrice != null || resolvedSlPrice != null) {
-        logger.info({ contract, resolvedTpPrice, resolvedSlPrice }, "Placing bracket orders");
+        logger.info({ contract, resolvedTpPrice, resolvedSlPrice, fillPrice }, "Placing bracket orders");
 
         const bracketResult = await placeBracketOrders({
           contractId: resolvedContractId,
           entrySide: side,
-          size: isFlip ? Math.min(safeSize, size) : safeSize, // For flips, bracket only the new position portion
+          size: isFlip ? Math.min(safeSize, size) : safeSize,
           tpPrice: resolvedTpPrice,
           slPrice: resolvedSlPrice,
         });
@@ -324,7 +428,7 @@ async function processWebhookOrder(rawData: {
           contract: contract.toUpperCase(),
           contractId: resolvedContractId,
           side,
-          entryPrice: null,
+          entryPrice: fillPrice ?? null,
           tpPrice: resolvedTpPrice,
           slPrice: resolvedSlPrice,
           tpOrderId: bracketResult.tpOrderId ?? null,
@@ -346,7 +450,13 @@ async function processWebhookOrder(rawData: {
         });
 
         if (bracketResult.tpOrderId || bracketResult.slOrderId) {
-          void notifyBracketPlaced({ contract, side, tpPrice: resolvedTpPrice, slPrice: resolvedSlPrice });
+          void notifyBracketPlaced({
+            contract,
+            side,
+            entryPrice: fillPrice,
+            tpPrice: resolvedTpPrice,
+            slPrice: resolvedSlPrice,
+          });
         }
       }
     } else {

@@ -4,7 +4,7 @@ import { getOpenPosition, cancelOrder } from "./projectx";
 import { notifyBracketClosed } from "./telegram";
 import { logger } from "./logger";
 
-const MONITOR_INTERVAL_MS = 30_000; // 30 seconds
+const MONITOR_INTERVAL_MS = 5_000; // 5 seconds
 
 async function checkActiveBrackets(): Promise<void> {
   let active: typeof bracketOrdersTable.$inferSelect[];

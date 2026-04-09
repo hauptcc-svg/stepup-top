@@ -642,6 +642,64 @@ export async function cancelOrder(orderId: string): Promise<boolean> {
   }
 }
 
+const ORDER_SEARCH_URL = `${PROJECTX_API_BASE}/api/Order/search`;
+
+/**
+ * Returns the IDs of all working (open) orders for a given contractId.
+ * Used by the close handler to cancel stale TP/SL bracket orders before flattening.
+ */
+export async function searchOpenOrderIds(contractId: string): Promise<string[]> {
+  const token = await getToken();
+  if (!token) {
+    logger.error({ contractId }, "searchOpenOrderIds: authentication failed");
+    return [];
+  }
+
+  const accountId = await getResolvedAccountId();
+  if (!accountId) {
+    logger.error({ contractId }, "searchOpenOrderIds: no trading account found");
+    return [];
+  }
+
+  try {
+    const response = await fetch(ORDER_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId, contractId }),
+    });
+
+    if (!response.ok) {
+      logger.error({ status: response.status, contractId }, "searchOpenOrderIds: HTTP error");
+      return [];
+    }
+
+    const data = (await response.json()) as {
+      orders?: Array<Record<string, unknown>> | null;
+      success: boolean;
+    };
+
+    if (!data.orders || data.orders.length === 0) return [];
+
+    // Working orders have status 1 on TopstepX
+    const openIds = data.orders
+      .filter((o) => {
+        const status = Number(o["status"] ?? -1);
+        return status === 1;
+      })
+      .map((o) => String(o["orderId"] ?? o["id"] ?? ""))
+      .filter(Boolean);
+
+    logger.info({ contractId, count: openIds.length, ids: openIds }, "searchOpenOrderIds: found open orders");
+    return openIds;
+  } catch (err) {
+    logger.error({ err, contractId }, "searchOpenOrderIds: network error");
+    return [];
+  }
+}
+
 export interface BracketOrderResult {
   tpOrderId?: string;
   slOrderId?: string;
